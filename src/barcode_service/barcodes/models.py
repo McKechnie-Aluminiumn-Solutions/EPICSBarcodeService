@@ -13,14 +13,22 @@ class RenderOptions:
     """Resolved, validated rendering options.
 
     ``scale`` is pixels per module (narrow bar width for linear symbologies,
-    module size for matrix symbologies). ``height`` is the bar height in pixels
-    and ``show_text`` controls the human-readable interpretation line; both are
-    ignored by matrix symbologies.
+    module size for matrix symbologies); ``scale_explicit`` records whether
+    the caller supplied it or the format default was applied.
+
+    ``height`` is the exact pixel height of the delivered image, or ``None``
+    for the symbology's natural size (matrix symbologies only - linear
+    symbologies always receive a concrete height). ``width`` is the exact
+    pixel width of the delivered image, or ``None`` for the width that
+    follows from the data and ``scale``. ``show_text`` controls the
+    human-readable interpretation line and is ignored by matrix symbologies.
     """
 
     scale: int
-    height: int
+    height: int | None
     show_text: bool
+    scale_explicit: bool = False
+    width: int | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +54,10 @@ class EncodedSymbol:
         if isinstance(self.pattern, str):
             return 1
         return len(self.pattern)
+
+    @property
+    def is_square(self) -> bool:
+        return self.kind == "matrix" and self.row_ratio == 1 and self.module_width == self.module_height
 
 
 @dataclass(frozen=True)

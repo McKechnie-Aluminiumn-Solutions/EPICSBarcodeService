@@ -34,7 +34,8 @@ Returns a PNG image.
 | `value` | string | yes | - | Data to encode. Must be 1 to `BARCODE_MAX_VALUE_LENGTH` (default 1024) characters. URL-encode reserved characters. |
 | `format` | string | no | `code128` | Format name or alias, case-insensitive. See [Supported formats](#supported-formats). |
 | `scale` | integer | no | per format (3, or 8 for QR/Data Matrix) | Pixels per module: the narrow bar width for linear symbologies, the cell size for matrix symbologies. Range `BARCODE_MIN_SCALE`..`BARCODE_MAX_SCALE` (default 1..20). |
-| `height` | integer | no | `BARCODE_DEFAULT_HEIGHT` (100) | Bar height in pixels. Linear symbologies only; ignored for QR, Data Matrix and PDF417. Range `BARCODE_MIN_HEIGHT`..`BARCODE_MAX_HEIGHT` (default 10..1000). |
+| `width` | integer | no | derived from data and `scale` | **Exact pixel width of the delivered image**, including quiet zones. Range 1..`BARCODE_MAX_WIDTH` (default 10000); must also be at least the symbol's minimum (see [Image geometry](#image-geometry)). |
+| `height` | integer | no | linear: `BARCODE_DEFAULT_HEIGHT` (100); matrix: natural size | **Exact pixel height of the delivered image**, including margins, quiet zones and the text line. Range `BARCODE_MIN_HEIGHT`..`BARCODE_MAX_HEIGHT` (default 10..1000); must also be at least the symbol's minimum (see [Image geometry](#image-geometry)). |
 | `text` | boolean | no | `true` | Draw the human-readable text under linear barcodes. Accepts `true/false`, `1/0`, `yes/no`, `on/off`. Ignored for matrix symbologies. |
 
 ### Successful response
@@ -55,20 +56,94 @@ Headers:
 
 ### Image geometry
 
-Linear symbologies: width = `(modules + 20) x scale` (10-module quiet zone
-each side); height = `height` + small vertical margins + text block when
-`text=true`. Matrix symbologies: `(modules + 2 x quiet) x scale` square (QR
-quiet zone 4, Data Matrix 2); PDF417 rows are 3 modules tall.
+All dimensions are device pixels; there is no DPI scaling. Output is always
+rendered with an integer number of pixels per module - the service never
+resamples a finished barcode to hit a size.
 
-Typical default outputs:
+**Exact-size guarantee.** Any dimension you supply is delivered exactly:
+`width` and/or `height` describe the final encoded PNG (`X-Image-Width` /
+`X-Image-Height` echo them). The four combinations:
+
+| Request | Width of the PNG | Height of the PNG |
+|---|---|---|
+| neither | derived: data x `scale` + quiet zones | linear 100 (`BARCODE_DEFAULT_HEIGHT`); matrix natural |
+| `height` only | linear: derived; QR/Data Matrix: `= height` (square); PDF417: derived at the fitted scale | exactly `height` |
+| `width` only | exactly `width` | linear 100; QR/Data Matrix: `= width` (square); PDF417: natural at the fitted scale |
+| both | exactly `width` | exactly `height` |
+
+If the symbol (with its quiet zones, and text when enabled) cannot fit the
+requested size the service returns `400 dimensions_too_small` naming the
+offending parameter - never a wrong-sized, cropped, resampled or stretched
+image. Spare space is white margin (extra quiet zone) with the symbol
+centred.
+
+| Kind | Symbol width | Height layout |
+|---|---|---|
+| Linear (Code 128/39, EAN, UPC, ITF, GS1-128) | `(modules + 20) x scale` (10-module quiet zone each side), centred in `width` | margin, bars, optional text line, margin; the bars take whatever the margins and text do not |
+| QR, Data Matrix (square) | `(modules + 2 x quiet) x scale`, centred | same, vertically centred |
+| PDF417 | `(17 x columns + 1 + 4) x scale`, centred | `rows x 3 + 4` modules, vertically centred |
+
+**Scale selection.** When `scale` is omitted and a dimension is requested the
+service picks the largest integer scale (up to `BARCODE_MAX_SCALE`) whose
+symbol fits *every* requested dimension - for linear symbologies this applies
+when `width` is given (height alone keeps the default scale 3, since bar
+height does not depend on module width); for matrix symbologies it applies
+when either dimension is given. Automatic fitting never selects a scale below
+the format's readable minimum (PDF417: 2). When `scale` is given explicitly
+it is honoured and the symbol is centred, or the request is rejected if it
+does not fit at that scale.
+
+**Minimum sizes** (defaults, `scale=3` for linear unless automatic):
+
+| Case | Minimum `width` | Minimum `height` |
+|---|---|---|
+| Linear, automatic scale | `modules + 20` (scale 1), e.g. 121 for `123456789` | - |
+| Linear, `text=false` | `(modules + 20) x scale` | 2 x margin + 10 px bars = **16** at scale 3 (margin = max(2, scale)) |
+| Linear, `text=true` | as above | 16 + smallest text line (7 px font) = **28** at scale 3 |
+| QR | `(modules + 8) x scale` -> 29 for a version-1 symbol at scale 1 | same |
+| Data Matrix | `(modules + 4) x scale` -> 14 for a 10x10 symbol at scale 1 | same |
+| PDF417 | `(17 x columns + 5) x scale` -> 350 for 6 columns at automatic minimum scale 2 | `(rows x 3 + 4) x scale` -> 26 for 3 rows at scale 2 |
+
+The error message always states the minimum for the current request.
+
+Typical default outputs (no `width` or `height` supplied):
 
 | Request | Size |
 |---|---|
-| `value=EPICS-0001&format=code128` | 462 x 126 |
-| `value=590123412345&format=ean13` | 345 x 126 |
+| `value=EPICS-0001&format=code128` | 462 x 100 |
+| `value=590123412345&format=ean13` | 345 x 100 |
 | `value=https://example.com&format=qr` | 264 x 264 |
 | `value=EPICS-0001&format=datamatrix` | 144 x 144 |
 | `value=EPICS-0001&format=pdf417` | 525 x 39 |
+
+With `height`:
+
+| Request | Size |
+|---|---|
+| `value=123456789&format=code128&height=50` | 363 x 50 |
+| `value=https://example.com&format=qr&height=200` | 200 x 200 (auto scale 6, centred) |
+| `value=EPICS-0001&format=pdf417&height=100` | 1225 x 100 (auto scale 7) |
+| `value=EPICS-0001&format=pdf417&height=50` | 525 x 50 (scale 3, 39 px symbol centred) |
+
+With `width` (and both):
+
+| Request | Size |
+|---|---|
+| `value=123456789&format=code128&width=300` | 300 x 100 (auto scale 2 -> 242 px symbol centred) |
+| `value=123456789&format=code128&width=600` | 600 x 100 (auto scale 4 -> 484 px symbol centred) |
+| `value=123456789&format=code128&width=300&height=50` | 300 x 50 |
+| `value=123456789&format=code128&width=400&scale=3` | 400 x 100 (363 px symbol, 18 px white each side) |
+| `value=https://example.com&format=qr&width=300` | 300 x 300 (auto scale 9, centred) |
+| `value=https://example.com&format=qr&width=600&height=200` | 600 x 200 (auto scale 6 -> 198 px symbol centred, not stretched) |
+| `value=EPICS-0001&format=pdf417&width=350` | 350 x 26 (auto scale 2) |
+| `value=123456789&format=code128&width=100` | `400 dimensions_too_small` - needs 121 px |
+| `value=EPICS-0001&format=pdf417&width=300` | `400 dimensions_too_small` - needs 350 px at the readable minimum scale 2 |
+
+**Output formats.** PNG (`image/png`) is the only output format. SVG is not
+supported; if it is added later, the exact-size guarantee would apply to the
+`width`/`height` attributes of the root element while the `viewBox` carries
+the module grid - a renderer then decides the display size, so pixel
+exactness cannot be promised for SVG the way it is for raster output.
 
 ### Examples
 
@@ -78,6 +153,8 @@ curl -o ean.png  "http://localhost:8000/barcode?value=590123412345&format=ean13&
 curl -o qr.png   "http://localhost:8000/barcode?value=https%3A%2F%2Fexample.com&format=qr&scale=10"
 curl -o gs1.png  "http://localhost:8000/barcode?value=(01)09501101530003(17)261231(10)LOT42&format=gs1-128"
 curl -o bare.png "http://localhost:8000/barcode?value=NO-TEXT&format=code39&text=false"
+curl -o w.png    "http://localhost:8000/barcode?value=123456789&format=code128&width=300&height=50"   # exactly 300x50
+curl -o sq.png   "http://localhost:8000/barcode?value=https%3A%2F%2Fexample.com&format=qr&width=150"  # exactly 150x150
 curl -I          "http://localhost:8000/barcode?value=PROBE"          # HEAD: headers only
 ```
 
@@ -93,14 +170,14 @@ working.
 | `data` (required) | `value` | |
 | `type` | `format` | Legacy name used by `barcode.service` |
 | `barcode_type` | `format` | Legacy name used by `barcode_api.py`; `type` wins if both are supplied |
-| `width` | `scale` | `scale = max(1, round(width / 100))`, so the legacy default `width=300` gives `scale=3` |
-| `height` | `height` | Bar height in pixels |
+| `width` | `scale` | `scale = max(1, round(width / 100))`, so the legacy default `width=300` gives `scale=3`. **Not** the final image width (that meaning is only available on `/barcode`); kept for compatibility with the prototype |
+| `height` | `height` | Exact image height in pixels (same semantics as `/barcode`) |
 | `output_format` | - | `image` (default) returns PNG; `base64` returns JSON |
 
 `output_format=base64` response (`application/json`):
 
 ```json
-{"image": "<base64 PNG>", "media_type": "image/png", "width": 462, "height": 126, "format": "code128"}
+{"image": "<base64 PNG>", "media_type": "image/png", "width": 462, "height": 100, "format": "code128"}
 ```
 
 Behavioural difference from the experimental service: an unknown `type`
@@ -214,11 +291,12 @@ All errors are JSON:
 | HTTP | `error.code` | When |
 |---|---|---|
 | 400 | `missing_parameter` | `value` (or legacy `data`) absent |
-| 400 | `invalid_parameter` | `scale`/`height`/`text` not parseable or out of range |
+| 400 | `invalid_parameter` | `scale`/`width`/`height`/`text` not parseable (non-integer, fractional, empty) or out of range (zero, negative, above the configured maximum) |
 | 400 | `unsupported_format` | Unknown `format`/`type`; message lists supported names |
 | 400 | `invalid_value` | Value violates the symbology rules, check digit wrong, too long for the symbology |
 | 400 | `value_too_long` | Value longer than `BARCODE_MAX_VALUE_LENGTH` |
 | 400 | `image_too_large` | Resulting bitmap would exceed `BARCODE_MAX_IMAGE_PIXELS` |
+| 400 | `dimensions_too_small` | `width` or `height` cannot hold the symbol with its quiet zones (and text, if enabled); `param` names the dimension and the message states the minimum |
 | 404 | `not_found` | Unknown path |
 | 405 | `method_not_allowed` | e.g. `POST /barcode` |
 | 500 | `internal_error` | Unexpected failure; details are logged with the `request_id`, never returned |

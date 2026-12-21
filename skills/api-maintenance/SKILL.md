@@ -13,8 +13,8 @@ clients observe.
 
 | Route | Contract |
 |---|---|
-| `GET/HEAD /barcode` | `value` (required), `format` (default `code128`), `scale`, `height`, `text` -> `image/png` |
-| `GET/HEAD /generate` | Legacy: `data` (required), `type` / `barcode_type`, `width` (-> `scale=round(width/100)`), `height`, `output_format=image|base64` |
+| `GET/HEAD /barcode` | `value` (required), `format` (default `code128`), `scale`, `width` (exact image width in px), `height` (exact image height in px), `text` -> `image/png` |
+| `GET/HEAD /generate` | Legacy: `data` (required), `type` / `barcode_type`, `width` (-> `scale=round(width/100)`, **not** an exact width), `height`, `output_format=image|base64` |
 | `GET /formats` | `{"formats": [FormatInfo...]}` in registry order |
 | `GET /types` | `{"supported_types": [sorted identifiers]}` |
 | `GET /health` | `{"status":"ok","service":...,"version":...}` always 200 |
@@ -31,7 +31,7 @@ Error responses are always:
 ```
 
 with codes `missing_parameter`, `invalid_parameter`, `unsupported_format`,
-`invalid_value`, `value_too_long`, `image_too_large`, `not_found`,
+`invalid_value`, `value_too_long`, `image_too_large`, `dimensions_too_small`, `not_found`,
 `method_not_allowed`, `internal_error`. Client errors are HTTP 400; never
 leak exception text in 500s.
 

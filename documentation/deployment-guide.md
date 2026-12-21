@@ -50,15 +50,15 @@ Override the Python base with `--build-arg PYTHON_VERSION=3.12` if required.
 cp .env.example .env        # optional: adjust ports / limits
 docker compose up -d --build
 docker compose ps            # STATUS should become "Up ... (healthy)" within ~10 s
-curl -fsS http://localhost:8000/health
-curl -fsS -o test.png "http://localhost:8000/barcode?value=EPICS-0001&format=code128"
+curl -fsS http://localhost:8099/health
+curl -fsS -o test.png "http://localhost:8099/barcode?value=EPICS-0001&format=code128"
 ```
 
 `compose.yaml` defines a single `barcode` service with:
 
 | Setting | Value | Purpose |
 |---|---|---|
-| `ports` | `${BARCODE_PUBLISHED_PORT:-8000}:8000` | Host port is configurable; container port is fixed at 8000 |
+| `ports` | `${BARCODE_PUBLISHED_PORT:-8099}:8000` | Host port 8099 by default (configurable); container port is fixed at 8000 |
 | `restart` | `unless-stopped` | Survives daemon/host restarts |
 | `healthcheck` | every 30 s, 5 s timeout, 10 s start period, 3 retries | Feeds `docker compose ps` / orchestrator health |
 | `stop_grace_period` | 15 s | Time allowed for in-flight requests on `SIGTERM` |
@@ -91,8 +91,9 @@ a `Configuration error:` message.
 | `BARCODE_ACCESS_LOG` | `true` | Emit one log line per request |
 | `BARCODE_MAX_VALUE_LENGTH` | `1024` | Maximum `value` length in characters |
 | `BARCODE_MIN_SCALE` / `BARCODE_MAX_SCALE` | `1` / `20` | Allowed `scale` range |
-| `BARCODE_MIN_HEIGHT` / `BARCODE_MAX_HEIGHT` | `10` / `1000` | Allowed `height` range (pixels) |
-| `BARCODE_DEFAULT_HEIGHT` | `100` | Bar height when `height` is omitted |
+| `BARCODE_MIN_HEIGHT` / `BARCODE_MAX_HEIGHT` | `10` / `1000` | Allowed `height` range (exact image height in pixels; a symbol's own minimum may be higher) |
+| `BARCODE_DEFAULT_HEIGHT` | `100` | Image height for linear symbologies when `height` is omitted |
+| `BARCODE_MAX_WIDTH` | `10000` | Maximum `width` request (exact image width in pixels; minimum is 1 and a symbol's own minimum may be higher) |
 | `BARCODE_MAX_IMAGE_PIXELS` | `25000000` | Maximum width x height of any generated image |
 | `BARCODE_CACHE_MAX_AGE` | `3600` | `Cache-Control` max-age in seconds; `0` sends `no-store` |
 
@@ -102,8 +103,9 @@ Compose-only variables (read by `compose.yaml`, not the application):
 
 ## Port configuration
 
-- **Compose**: change the host side with `BARCODE_PUBLISHED_PORT=9000` in
-  `.env` or the shell. The container keeps listening on 8000.
+- **Compose**: the default host port is **8099** (`8099:8000`). Change the
+  host side with `BARCODE_PUBLISHED_PORT=9000` in `.env` or the shell. The
+  container keeps listening on 8000.
 - **`docker run`**: `docker run -p 9000:8000 epics-barcode-service:1.0.0`.
 - **Local**: `BARCODE_PORT=9000 python -m barcode_service`.
 
@@ -118,8 +120,9 @@ authentication if the service must be exposed beyond the trusted network.
 ## Health verification
 
 ```bash
-curl -fsS http://localhost:8000/health   # {"status":"ok","service":"epics-barcode-service","version":"1.0.0"}
-curl -fsS http://localhost:8000/ready    # {"status":"ready","checks":{"render_code128":"ok","render_qr":"ok"}}
+# Compose deployment (host port 8099); use 8000 for a local python -m barcode_service run
+curl -fsS http://localhost:8099/health   # {"status":"ok","service":"epics-barcode-service","version":"1.0.0"}
+curl -fsS http://localhost:8099/ready    # {"status":"ready","checks":{"render_code128":"ok","render_qr":"ok"}}
 docker inspect --format '{{.State.Health.Status}}' epics-barcode-service   # healthy
 ```
 
@@ -159,6 +162,7 @@ is no data migration to reverse.
 | `/ready` returns 503 | Render self-test failed (broken install) | Rebuild the image; check logs for `startup self-test failed` |
 | `Bind for 0.0.0.0:8000 failed: port is already allocated` | Host port in use | Set `BARCODE_PUBLISHED_PORT` |
 | 400 `image_too_large` for legitimate sizes | Pixel budget too low | Raise `BARCODE_MAX_IMAGE_PIXELS` |
+| 400 `dimensions_too_small` | Requested `width` or `height` cannot hold the symbol | Use the minimum stated in the message, `text=false`, or a smaller explicit `scale` |
 | Images render but will not scan | Scaled up/down by the consumer, quiet zone cropped, PDF417 at `scale=1` | Request a larger `scale`; keep aspect ratio; do not crop |
 | Browser `fetch()` blocked by CORS | Origin not allowed | Set `BARCODE_CORS_ORIGINS` |
 | Docs 404 | `BARCODE_DOCS_ENABLED=false` | Enable, or use `documentation/api-reference.md` |

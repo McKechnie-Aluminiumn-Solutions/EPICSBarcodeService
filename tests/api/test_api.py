@@ -41,8 +41,9 @@ def test_barcode_options_change_output(client: TestClient) -> None:
     no_text = open_png(client.get("/barcode", params={"value": "OPT", "format": "code128", "text": "false"}).content)
     taller = open_png(client.get("/barcode", params={"value": "OPT", "format": "code128", "height": 300}).content)
     assert scaled.width == base.width * 2
-    assert no_text.height < base.height
-    assert taller.height == base.height + 200
+    assert no_text.size == base.size  # text toggles layout, not the delivered size
+    assert base.height == 100
+    assert taller.height == 300
 
 
 def test_head_request_supported(client: TestClient) -> None:
@@ -69,6 +70,10 @@ def test_incoming_request_id_is_echoed(client: TestClient) -> None:
         ({"value": "x", "scale": "big"}, "invalid_parameter", "scale"),
         ({"value": "x", "scale": 0}, "invalid_parameter", "scale"),
         ({"value": "x", "height": 5000}, "invalid_parameter", "height"),
+        ({"value": "x", "height": 0}, "invalid_parameter", "height"),
+        ({"value": "x", "height": -50}, "invalid_parameter", "height"),
+        ({"value": "x", "height": "fifty"}, "invalid_parameter", "height"),
+        ({"value": "x", "height": 12}, "dimensions_too_small", "height"),
         ({"value": "x", "text": "maybe"}, "invalid_parameter", "text"),
         ({"value": "y" * 2000}, "value_too_long", "value"),
     ],
@@ -148,7 +153,7 @@ def test_legacy_generate_width_height_hints(client: TestClient) -> None:
     wider = open_png(client.get("/generate", params={"data": "SIZE", "type": "code128", "width": 600}).content)
     taller = open_png(client.get("/generate", params={"data": "SIZE", "type": "code128", "height": 200}).content)
     assert wider.width == default.width * 2
-    assert taller.height == default.height + 100
+    assert taller.height == 200
 
 
 def test_legacy_generate_base64_output(client: TestClient, decoder) -> None:

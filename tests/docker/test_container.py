@@ -113,6 +113,12 @@ def test_container_generates_decodable_barcode(container: str, decoder) -> None:
     assert status == 200
     assert decoder.decode_one(body).text == "DOCKER-QR"
 
+    status, headers, body = _get(f"{container}/barcode?value=123456789&format=code128&width=300&height=50")
+    assert status == 200
+    assert open_png(body).size == (300, 50)
+    assert (headers["x-image-width"], headers["x-image-height"]) == ("300", "50")
+    assert decoder.decode_one(body).text == "123456789"
+
 
 def test_container_rejects_invalid_request(container: str) -> None:
     status, _, body = _get(f"{container}/barcode?value=12&format=ean13")

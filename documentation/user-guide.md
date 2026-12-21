@@ -85,17 +85,41 @@ Format names are case-insensitive and several aliases are accepted (`qrcode`,
 | Parameter | Effect | Typical values |
 |---|---|---|
 | `scale` | Pixels per narrow bar (linear) or per cell (QR / Data Matrix / PDF417). Doubles the image width when doubled. | 2-4 for screen, 4-8 for print, 8+ for QR on screen |
-| `height` | Bar height in pixels (linear only) | 50-200 |
-| `text` | `false` hides the printed value under linear barcodes | `true` / `false` |
+| `width` | **Exact width of the delivered image in pixels**, quiet zones included. Leave it out and the width follows from the data. | 150-600 |
+| `height` | **Exact height of the delivered image in pixels** - margins, bars and the text line all fit inside it. Linear default 100; QR / Data Matrix / PDF417 use their natural size unless you give one. | 50-200 |
+| `text` | `false` hides the printed value under linear barcodes (the bars then use that space; the image height does not change) | `true` / `false` |
 
 Examples:
 
 ```
-/barcode?value=EPICS-0001&format=code128&scale=2&height=60      small, for tables
-/barcode?value=EPICS-0001&format=code128&scale=6&height=200     large, for printing
-/barcode?value=EPICS-0001&format=code128&text=false             bars only
-/barcode?value=https://example.com&format=qr&scale=12           big QR code
+/barcode?value=EPICS-0001&format=code128&scale=2&height=60      exactly 60 px tall, for tables
+/barcode?value=EPICS-0001&format=code128&scale=6&height=200     exactly 200 px tall, for printing
+/barcode?value=EPICS-0001&format=code128&text=false             bars only, still 100 px tall
+/barcode?value=123456789&format=code128&width=300               exactly 300 px wide (100 px tall)
+/barcode?value=123456789&format=code128&width=300&height=50     exactly 300 x 50 px
+/barcode?value=https://example.com&format=qr&height=120         120 x 120 QR code
+/barcode?value=https://example.com&format=qr&width=150          150 x 150 QR code
+/barcode?value=https://example.com&format=qr&width=600&height=200   600 x 200 canvas, QR centred (not stretched)
+/barcode?value=https://example.com&format=qr&scale=12           big QR code at its natural size
 ```
+
+What you get:
+
+- `height=50` returns an image that is 50 pixels tall, `width=300` returns
+  one that is 300 pixels wide - not approximately, exactly. Give one, both
+  or neither; the same applies to every format.
+- When you give a `width` and no `scale`, the service uses the largest
+  whole-pixel bar width that fits and centres the barcode, leaving the spare
+  columns white. The bars never become fractional pixels and the quiet zones
+  are never trimmed.
+- When you give no `width`, it is worked out from the data so that bars stay
+  crisp; it is reported in the `X-Image-Width` response header.
+- For QR and Data Matrix, giving just one dimension produces a square image
+  of that size with the symbol centred. Giving both produces that rectangle
+  with the square symbol centred inside - it is never stretched. For PDF417
+  the unspecified dimension follows from the chosen cell size.
+- If you also give `scale`, it is kept as-is and the symbol is centred in
+  the requested size (or rejected if it does not fit).
 
 Guidance:
 
@@ -104,8 +128,13 @@ Guidance:
 - PDF417 should use `scale` of 2 or more; at `scale=1` symbols with few rows
   become too small for many readers.
 - Keep the white margin (quiet zone) the service adds around the symbol; do
-  not crop it.
-- Matrix symbologies ignore `height` and `text`.
+  not crop it. Do not stretch the image in the consuming application - ask
+  for the size you need instead.
+- Very small heights are refused when the barcode would no longer be
+  readable: with the defaults a linear barcode needs at least 28 px with
+  text or 16 px without; a QR code needs its module count plus 8 (29 px for
+  the smallest symbol). The error tells you the minimum for your request.
+- Matrix symbologies ignore `text`.
 
 ## Understanding errors
 
@@ -125,14 +154,24 @@ plain language:
 | `GS1 AI (01) GTIN has an invalid check digit` | GTIN typo | Correct the GTIN |
 | `Value is too long to encode as ...` | Exceeds the symbology's capacity | Shorten the data or use QR / PDF417 |
 | `scale must be between 1 and 20` | Out of range | Pick a value in range |
-| `The requested image would be ... exceeding the limit` | Too many pixels | Reduce `scale` or `height` |
+| `height=20 is too small ... needs at least 28 pixels` | Image too short for a readable barcode | Use at least the stated height, or `text=false` for linear codes |
+| `width=100 is too small ... needs at least 121 pixels` | Image too narrow for the data at a whole-pixel bar width | Use at least the stated width, shorten the data, or omit `scale` so the service can pick a smaller one |
+| `width must be between 1 and 10000` | Zero, negative or oversized width | Pick a value in range |
+| `The requested image would be ... exceeding the limit` | Too many pixels | Reduce `scale`, `width` or `height` |
 
 Each error also includes a `request_id`; quote it when asking an administrator
 to look at the logs.
 
 ## Practical examples
 
-**Asset label in an HTML page**
+**Asset label in an HTML page, fixed 300 x 50 cell**
+
+```html
+<img src="http://barcode.internal:8000/barcode?value=ASSET-00231&format=code128&width=300&height=50"
+     alt="ASSET-00231" width="300" height="50">
+```
+
+**Asset label in an HTML page (natural width)**
 
 ```html
 <img src="http://barcode.internal:8000/barcode?value=ASSET-00231&format=code128&scale=2&height=50"

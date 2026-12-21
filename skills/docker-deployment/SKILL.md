@@ -18,7 +18,9 @@ to verify deployment.
 - `HEALTHCHECK` runs `python -m barcode_service.healthcheck` (stdlib HTTP GET
   on `/health` using `BARCODE_PORT`); no curl/wget in the image.
 - `compose.yaml`: one service, `restart: unless-stopped`, published port
-  `${BARCODE_PUBLISHED_PORT:-8000}:8000`, read-only root fs with `/tmp`
+  `${BARCODE_PUBLISHED_PORT:-8099}:8000` (the established deployment uses
+  host port 8099; do not change the mapping without instruction), read-only
+  root fs with `/tmp`
   tmpfs, `cap_drop: ALL`, `no-new-privileges`, CPU/memory limits, json-file
   log rotation, `stop_grace_period: 15s`. No volumes (stateless).
 - Configuration is only via `BARCODE_*` environment variables.

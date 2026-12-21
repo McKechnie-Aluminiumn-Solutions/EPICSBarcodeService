@@ -21,6 +21,9 @@ class FormatSpec:
     validator: Callable[[str], str]
     encoder: Callable[[str], EncodedSymbol]
     aliases: tuple[str, ...] = field(default=())
+    # Smallest scale automatic fitting may choose when a dimension is requested;
+    # an explicit ``scale`` is not constrained by it.
+    min_auto_scale: int = 1
 
     @property
     def supports_text(self) -> bool:
@@ -140,6 +143,8 @@ FORMATS: tuple[FormatSpec, ...] = (
         validator=validation.validate_text,
         encoder=matrix.encode_pdf417,
         aliases=("pdf-417", "pdf_417"),
+        # Short PDF417 symbols at 1 px per module are below reliable reader resolution.
+        min_auto_scale=2,
     ),
 )
 

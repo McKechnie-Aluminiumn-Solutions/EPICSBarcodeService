@@ -15,11 +15,12 @@ import barcode as python_barcode
 from barcode.errors import BarcodeError as PythonBarcodeError
 from PIL import Image, ImageDraw, ImageFont
 
-from ..errors import InvalidValueError
+from ..errors import DimensionsTooSmallError, InvalidValueError
 from .gs1 import parse_gs1
 from .models import EncodedSymbol, RenderOptions
 
 QUIET_ZONE_MODULES = 10
+MIN_BAR_HEIGHT = 10
 _MIN_FONT_SIZE = 7
 
 
@@ -77,22 +78,22 @@ def _font(size: int) -> ImageFont.FreeTypeFont:
         return ImageFont.truetype(str(path), size)
 
 
-def _fit_font(text: str, max_width: int, preferred: int) -> ImageFont.FreeTypeFont | None:
+def _text_block_height(font: ImageFont.FreeTypeFont, scale: int) -> int:
+    ascent, descent = font.getmetrics()
+    return scale + ascent + descent
+
+
+def _fit_font(
+    text: str, max_width: int, max_block_height: int, preferred: int, scale: int
+) -> ImageFont.FreeTypeFont | None:
+    """Largest font (<= preferred) whose text fits the bar width and the height budget."""
     size = preferred
     while size >= _MIN_FONT_SIZE:
         font = _font(size)
-        if font.getlength(text) <= max_width:
+        if font.getlength(text) <= max_width and _text_block_height(font, scale) <= max_block_height:
             return font
         size -= 1
     return None
-
-
-def linear_dimensions(symbol: EncodedSymbol, options: RenderOptions) -> tuple[int, int]:
-    """Conservative pixel size estimate used for resource limits before drawing."""
-    scale = options.scale
-    width = (symbol.module_width + 2 * QUIET_ZONE_MODULES) * scale
-    text_height = (preferred_font_size(scale) * 2 + 2 * scale) if options.show_text and symbol.text else 0
-    return width, options.height + 2 * _vertical_margin(scale) + text_height
 
 
 def preferred_font_size(scale: int) -> int:
@@ -103,28 +104,82 @@ def _vertical_margin(scale: int) -> int:
     return max(2, scale)
 
 
+def minimum_height(scale: int, with_text: bool) -> int:
+    """Smallest image height that still holds readable bars (and text if enabled)."""
+    base = 2 * _vertical_margin(scale) + MIN_BAR_HEIGHT
+    if not with_text:
+        return base
+    return base + _text_block_height(_font(_MIN_FONT_SIZE), scale)
+
+
+def natural_width(symbol: EncodedSymbol, scale: int) -> int:
+    """Width of the symbol with its quiet zones at ``scale`` pixels per module."""
+    return (symbol.module_width + 2 * QUIET_ZONE_MODULES) * scale
+
+
+def linear_dimensions(symbol: EncodedSymbol, options: RenderOptions) -> tuple[int, int]:
+    """Exact output size: width as requested (or natural), height as requested."""
+    assert options.height is not None
+    width = options.width if options.width is not None else natural_width(symbol, options.scale)
+    return width, options.height
+
+
 def render_linear(symbol: EncodedSymbol, options: RenderOptions) -> Image.Image:
+    """Draw the symbol on a canvas of exactly the requested size.
+
+    Layout from top to bottom: vertical margin, bars, optional text block,
+    vertical margin. The bars take all height not needed by the other parts,
+    so the delivered image height always equals the requested height. When a
+    width is requested the symbol (with its quiet zones) is centred and the
+    remaining columns are white; it must already have been verified to fit.
+    """
     assert isinstance(symbol.pattern, str)
+    assert options.height is not None
     scale = options.scale
+    height = options.height
     quiet = QUIET_ZONE_MODULES * scale
     margin = _vertical_margin(scale)
     bar_width = symbol.module_width * scale
-    width = bar_width + 2 * quiet
+    symbol_width = bar_width + 2 * quiet
+    width, _ = linear_dimensions(symbol, options)
+    if width < symbol_width:
+        raise DimensionsTooSmallError(
+            f"width={width} is too small for a {scale}px-module barcode; "
+            f"the minimum is {symbol_width} pixels including quiet zones.",
+            minimum=symbol_width,
+            param="width",
+        )
 
     text = symbol.text if options.show_text else None
-    font = _fit_font(text, bar_width, preferred_font_size(scale)) if text else None
+    font = None
     text_block = 0
-    if font is not None:
-        ascent, descent = font.getmetrics()
-        text_block = scale + ascent + descent
+    if text:
+        budget = height - 2 * margin - MIN_BAR_HEIGHT
+        font = _fit_font(text, bar_width, budget, preferred_font_size(scale), scale)
+        if font is None:
+            minimum = minimum_height(scale, with_text=True)
+            raise DimensionsTooSmallError(
+                f"height={height} is too small for a {scale}px-module barcode with text; "
+                f"the minimum is {minimum} pixels (or {minimum_height(scale, False)} with text=false).",
+                minimum=minimum,
+            )
+        text_block = _text_block_height(font, scale)
 
-    height = margin + options.height + text_block + margin
+    bar_height = height - 2 * margin - text_block
+    if bar_height < MIN_BAR_HEIGHT:
+        minimum = minimum_height(scale, with_text=False)
+        raise DimensionsTooSmallError(
+            f"height={height} is too small for a {scale}px-module barcode; "
+            f"the minimum is {minimum} pixels.",
+            minimum=minimum,
+        )
+
     image = Image.new("L", (width, height), 255)
     draw = ImageDraw.Draw(image)
 
-    x = quiet
+    x = (width - symbol_width) // 2 + quiet
     bar_top = margin
-    bar_bottom = margin + options.height - 1
+    bar_bottom = margin + bar_height - 1
     run_start = None
     for index, module in enumerate(symbol.pattern + "0"):
         if module == "1" and run_start is None:

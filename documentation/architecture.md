@@ -100,11 +100,16 @@ src/barcode_service/
 ```
 resolve_format(name)      -> FormatSpec or UnsupportedFormatError
 length guard              -> ValueTooLongError (BARCODE_MAX_VALUE_LENGTH)
-resolve_options()         -> RenderOptions or InvalidOptionError (scale/height bounds)
+resolve_options()         -> RenderOptions or InvalidOptionError (scale/width/height bounds);
+                             linear gets default_height, matrix keeps height=None
 spec.validator(value)     -> normalised value or InvalidValueError (rules, check digits)
 spec.encoder(value)       -> EncodedSymbol (module pattern) or InvalidValueError
-estimate dimensions       -> ImageTooLargeError before any allocation
-render (linear | matrix)  -> PIL.Image
+_fit()                    -> chooses the scale for the requested width/height (auto scale =
+                             largest that fits every requested dimension, never below the
+                             format's min_auto_scale) or DimensionsTooSmallError naming the
+                             failing parameter and its minimum
+compute exact dimensions  -> ImageTooLargeError before any allocation
+render (linear | matrix)  -> PIL.Image of exactly the requested width/height, symbol centred
 pixel budget re-check     -> ImageTooLargeError
 PNG encode                -> BarcodeImage(bytes, media_type, width, height, format)
 ```
@@ -116,9 +121,23 @@ Key design points:
   millimetre-based `ImageWriter`. The 2D libraries likewise return module
   grids. All rasterisation happens in `linear.py` / `matrix.py` with an exact
   integer number of pixels per module, which maximises scan reliability and
-  makes output dimensions predictable (`(modules + quiet zones) x scale`).
+  makes output width predictable (`(modules + quiet zones) x scale`).
+- **Exact-size canvas (BS-003 height, BS-003.A width).** Any requested
+  `width`/`height` is the delivered image size. Linear: the canvas is
+  `height` tall; top/bottom margins (`max(2, scale)`) and the text line are
+  reserved first and the bars fill the remainder, which must be at least
+  `MIN_BAR_HEIGHT` (10 px); the symbol with its quiet zones is centred in
+  `width`. Matrix: the symbol is rendered at an integer scale and centred on
+  the canvas - square when only one dimension is given for QR/Data Matrix,
+  natural otherwise. Scale selection (`service._fit`): explicit `scale` is
+  honoured or the request rejected; otherwise the largest scale that fits
+  every requested dimension is used (linear: only when `width` is requested;
+  matrix: whenever a dimension is requested), bounded below by the format's
+  `min_auto_scale` (PDF417: 2). Extra space is always white margin; symbols
+  are never resampled, cropped or stretched.
 - **Human-readable text** is drawn with the DejaVu Sans Mono font bundled with
-  python-barcode, sized from `scale` and shrunk to fit the bar width.
+  python-barcode, sized from `scale` and shrunk (down to 7 px) to fit both
+  the bar width and the height budget.
 - **GS1-128** values are parsed from bracket notation into elements, each
   checked against an AI table (length, numeric/CSET 82, check digit). The
   Code 128 payload places FNC1 after variable-length elements that are not

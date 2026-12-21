@@ -47,7 +47,9 @@ with the input.
 
 - Single-URL integration; `GET` and `HEAD`; `Cache-Control: public, immutable`.
 - Precise rendering: every module is an exact integer number of pixels
-  (`scale`), configurable bar `height`, optional human-readable `text`.
+  (`scale`); `width` and `height` are the **exact pixel size of the delivered
+  image** for every format (give one, both or neither); optional
+  human-readable `text`.
 - Strict validation with clear, machine-readable JSON errors (HTTP 400).
 - Check-digit verification for EAN/UPC/GTIN/SSCC; GS1 application identifier
   table with automatic FNC1 separators.
@@ -125,7 +127,7 @@ optional). The most relevant:
 | `BARCODE_DOCS_ENABLED` | `true` | Serve `/docs` and `/openapi.json` |
 | `BARCODE_CORS_ORIGINS` | empty | Allowed browser origins for `fetch()` |
 | `BARCODE_MAX_VALUE_LENGTH` | `1024` | Max characters in `value` |
-| `BARCODE_MAX_SCALE` / `BARCODE_MAX_HEIGHT` | `20` / `1000` | Rendering bounds |
+| `BARCODE_MAX_SCALE` / `BARCODE_MAX_HEIGHT` / `BARCODE_MAX_WIDTH` | `20` / `1000` / `10000` | Rendering bounds |
 | `BARCODE_MAX_IMAGE_PIXELS` | `25000000` | Max image area |
 | `BARCODE_CACHE_MAX_AGE` | `3600` | `Cache-Control` max-age (0 = `no-store`) |
 
@@ -135,17 +137,20 @@ Invalid values stop startup with exit code 2 and an explanatory message.
 ## API usage examples
 
 ```bash
-# Code 128 with defaults (scale 3, height 100, text shown)
+# Code 128 with defaults (scale 3, image exactly 100 px tall, text shown)
 curl -o a.png "http://localhost:8000/barcode?value=EPICS-0001"
 
-# EAN-13 from 12 digits (check digit computed), larger
+# EAN-13 from 12 digits (check digit computed), exactly 150 px tall
 curl -o b.png "http://localhost:8000/barcode?value=590123412345&format=ean13&scale=4&height=150"
+
+# Exact 300 x 50 px image for a fixed layout slot (bars auto-sized, centred)
+curl -o w.png "http://localhost:8000/barcode?value=123456789&format=code128&width=300&height=50"
 
 # GS1-128 with GTIN, expiry and lot
 curl -o c.png "http://localhost:8000/barcode?value=(01)09501101530003(17)261231(10)LOT42&format=gs1-128"
 
-# QR code (URL-encoded value)
-curl -o d.png "http://localhost:8000/barcode?value=https%3A%2F%2Fexample.com&format=qr&scale=10"
+# QR code (URL-encoded value), exactly 120 x 120 px
+curl -o d.png "http://localhost:8000/barcode?value=https%3A%2F%2Fexample.com&format=qr&height=120"
 
 # Bars only
 curl -o e.png "http://localhost:8000/barcode?value=NO-TEXT&format=code39&text=false"
@@ -163,7 +168,7 @@ curl "http://localhost:8000/barcode?value=12&format=ean13"
 HTML:
 
 ```html
-<img src="http://localhost:8000/barcode?value=EPICS-0001&format=code128&scale=2&height=60" alt="EPICS-0001">
+<img src="http://localhost:8000/barcode?value=EPICS-0001&format=code128&width=300&height=60" alt="EPICS-0001" width="300" height="60">
 ```
 
 See [documentation/api-reference.md](documentation/api-reference.md) for the
@@ -184,12 +189,14 @@ stdout and stops gracefully on `SIGTERM`.
 ```bash
 cp .env.example .env            # optional
 docker compose up -d --build
-docker compose ps               # ... Up (healthy)
+docker compose ps               # ... Up (healthy)  0.0.0.0:8099->8000/tcp
+curl -fsS http://localhost:8099/health
 docker compose logs -f
 docker compose down
 ```
 
-Change the host port with `BARCODE_PUBLISHED_PORT=9000 docker compose up -d`.
+Compose publishes the service on host port **8099** (container port 8000).
+Change it with `BARCODE_PUBLISHED_PORT=9000 docker compose up -d`.
 Details: [documentation/deployment-guide.md](documentation/deployment-guide.md).
 
 ## Health checks
@@ -225,6 +232,7 @@ are recorded in
 | 400 `unsupported_format` | Use a name from `GET /formats` (the prototype silently fell back to Code 128; this service does not) |
 | 400 `invalid_value` check digit | Supply the number without its check digit, or correct it |
 | 400 `image_too_large` | Reduce `scale`/`height`, or raise `BARCODE_MAX_IMAGE_PIXELS` |
+| 400 `dimensions_too_small` | `width`/`height` cannot hold the barcode; use the minimum given in the message, `text=false`, or a smaller `scale` |
 | Image does not scan | Do not upscale/crop the image; use `scale>=2` for PDF417 |
 | Port already in use | `BARCODE_PORT` (local) or `BARCODE_PUBLISHED_PORT` (Compose) |
 | Browser `fetch()` CORS error | Set `BARCODE_CORS_ORIGINS` (plain `<img>` needs nothing) |

@@ -80,3 +80,5 @@ in `skills/documentation-maintenance/SKILL.md`.
 | Prompt | Response | Summary |
 |---|---|---|
 | `BS-001-Project-Initialization.md` | `BS-001-Project-Initialization.response.md` | Initial project creation from the `IMPORT/` prototype |
+| `BS-003-Exact-Barcode-Image-Dimensions.md` | `BS-003-Exact-Barcode-Image-Dimensions.response.md` | `height` now means exact delivered image height for all formats; `dimensions_too_small` error |
+| `BS-003.A-exact-image-width.md` | `BS-003.A-exact-image-width.response.md` | Optional `width` on `/barcode` = exact delivered image width; works alone or with `height` |

@@ -15,7 +15,7 @@ services:
     container_name: epics-barcode-service
     restart: unless-stopped
     ports:
-      - "${BARCODE_PUBLISHED_PORT:-8000}:8000"
+      - "${BARCODE_PUBLISHED_PORT:-8099}:8000"
     environment:
       BARCODE_LOG_LEVEL: ${BARCODE_LOG_LEVEL:-INFO}
       BARCODE_LOG_FORMAT: ${BARCODE_LOG_FORMAT:-json}

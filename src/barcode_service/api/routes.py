@@ -36,7 +36,22 @@ ScaleParam = Annotated[
 ]
 HeightParam = Annotated[
     int | None,
-    Query(description="Bar height in pixels. Linear symbologies only."),
+    Query(
+        description=(
+            "Exact pixel height of the delivered image (margins and text included). "
+            "Linear symbologies default to 100; matrix symbologies default to their natural size."
+        )
+    ),
+]
+WidthParam = Annotated[
+    int | None,
+    Query(
+        description=(
+            "Exact pixel width of the delivered image (quiet zones included). When omitted the "
+            "width follows from the data and scale. When given without scale, the largest "
+            "module size that fits is used and spare columns are white margin."
+        )
+    ),
 ]
 TextParam = Annotated[
     bool,
@@ -74,6 +89,7 @@ def get_barcode(
     value: ValueParam,
     format: FormatParam = "code128",
     scale: ScaleParam = None,
+    width: WidthParam = None,
     height: HeightParam = None,
     text: TextParam = True,
 ) -> Response:
@@ -82,7 +98,9 @@ def get_barcode(
     Suitable for direct use in HTML ``<img>`` elements and reporting tools.
     """
     settings = _settings(request)
-    image = generate_barcode(value, format, settings, scale=scale, height=height, show_text=text)
+    image = generate_barcode(
+        value, format, settings, scale=scale, width=width, height=height, show_text=text
+    )
     return _image_response(image, settings)
 
 
@@ -106,7 +124,7 @@ def legacy_generate(
     data: Annotated[str, Query(description="Data to encode (legacy name for 'value').")],
     type: Annotated[str | None, Query(description="Barcode format (legacy name).")] = None,
     barcode_type: Annotated[str | None, Query(description="Barcode format (alternative legacy name).")] = None,
-    width: Annotated[int | None, Query(description="Approximate width hint; mapped to scale = round(width / 100).")] = None,
+    width: Annotated[int | None, Query(description="Approximate width hint; mapped to scale = round(width / 100). Not the final image width.")] = None,
     height: HeightParam = None,
     output_format: Annotated[str, Query(description="'image' for PNG (default) or 'base64' for JSON.")] = "image",
 ) -> Response:

@@ -92,18 +92,19 @@ def test_linear_width_is_exact_multiple_of_scale() -> None:
     assert big.width == small.width * 4
 
 
-def test_height_and_text_affect_linear_images_only() -> None:
+def test_height_is_the_delivered_image_height() -> None:
     short = generate_barcode("TXT", "code128", SETTINGS, height=40)
     tall = generate_barcode("TXT", "code128", SETTINGS, height=200)
-    assert tall.height - short.height == 160
+    assert (short.height, tall.height) == (40, 200)
 
     with_text = generate_barcode("TXT", "code128", SETTINGS, show_text=True)
     without_text = generate_barcode("TXT", "code128", SETTINGS, show_text=False)
-    assert with_text.height > without_text.height
+    assert with_text.height == without_text.height == SETTINGS.default_height
     assert with_text.width == without_text.width
 
-    qr_a = generate_barcode("TXT", "qr", SETTINGS, height=40, show_text=True)
-    qr_b = generate_barcode("TXT", "qr", SETTINGS, height=400, show_text=False)
+    # Matrix symbologies ignore text and keep their natural size without a height.
+    qr_a = generate_barcode("TXT", "qr", SETTINGS, show_text=True)
+    qr_b = generate_barcode("TXT", "qr", SETTINGS, show_text=False)
     assert (qr_a.width, qr_a.height) == (qr_b.width, qr_b.height)
 
 
@@ -192,13 +193,13 @@ def test_option_boundaries(kwargs: dict[str, int]) -> None:
 
 
 def test_option_boundaries_inclusive() -> None:
-    generate_barcode("x", "code128", SETTINGS, scale=1, height=10)
+    generate_barcode("x", "code128", SETTINGS, scale=1, height=14, show_text=False)
     generate_barcode("x", "code128", SETTINGS, scale=20, height=1000)
 
 
 def test_pixel_budget_enforced_before_rendering() -> None:
     settings = make_settings(max_image_pixels=10_000)
-    generate_barcode("x", "code128", settings, scale=1, height=10)
+    generate_barcode("x", "code128", settings, scale=1, height=14, show_text=False)
     with pytest.raises(ImageTooLargeError) as excinfo:
         generate_barcode("x" * 50, "code128", settings, scale=20, height=1000)
     assert "exceeding the limit" in excinfo.value.message

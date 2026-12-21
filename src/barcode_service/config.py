@@ -42,6 +42,7 @@ class Settings:
     min_height: int = 10
     max_height: int = 1000
     default_height: int = 100
+    max_width: int = 10_000
     max_image_pixels: int = 25_000_000
 
     # HTTP caching (seconds). 0 disables caching headers.
@@ -66,6 +67,8 @@ class Settings:
             )
         if self.max_image_pixels < 1:
             raise ConfigurationError("max_image_pixels must be at least 1")
+        if self.max_width < 1:
+            raise ConfigurationError("max_width must be at least 1")
         if self.cache_max_age < 0:
             raise ConfigurationError("cache_max_age must not be negative")
         if self.graceful_timeout < 0:

@@ -62,8 +62,19 @@ resolve_format -> length guard -> resolve_options -> validator -> encoder
 - Keep quiet zones (10 modules linear, 4 QR, 2 Data Matrix/PDF417).
 - Output stays black-on-white PNG (`image/png`); dimensions must be
   predictable from modules and `scale`.
-- Respect `Settings` limits; estimate dimensions **before** allocating.
-- `height` and `text` apply to linear symbologies only.
+- Respect `Settings` limits; compute exact dimensions **before** allocating.
+- `width` and `height` are the exact delivered image size for every format
+  (BS-003 / BS-003.A). `service._fit()` chooses the scale and rejects
+  infeasible requests before rendering; linear renderers must fit margins +
+  bars (>= `MIN_BAR_HEIGHT`) + optional text inside `height` and centre the
+  symbol in `width`; matrix renderers centre an integer-scaled symbol on the
+  canvas. Raise `DimensionsTooSmallError` with the minimum rather than
+  shrinking modules, cropping quiet zones or resampling. `text` applies to
+  linear symbologies only. Set `FormatSpec.min_auto_scale` if a symbology is
+  unreadable below some module size (PDF417 uses 2).
+- Any new renderer must keep `image.width == options.width` and
+  `image.height == options.height` when those are set; `generate_barcode()`
+  asserts this invariant.
 
 ## Validation
 

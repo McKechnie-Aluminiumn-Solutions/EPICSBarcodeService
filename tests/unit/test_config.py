@@ -51,6 +51,7 @@ def test_environment_overrides() -> None:
         {"BARCODE_MIN_SCALE": "5", "BARCODE_MAX_SCALE": "4"},
         {"BARCODE_MAX_HEIGHT": "50"},  # default_height 100 would exceed max
         {"BARCODE_MAX_IMAGE_PIXELS": "0"},
+        {"BARCODE_MAX_WIDTH": "0"},
         {"BARCODE_WORKERS": "0"},
     ],
 )

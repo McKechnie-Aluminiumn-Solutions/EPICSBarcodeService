@@ -34,7 +34,7 @@ def run_self_test(settings: Settings) -> dict[str, str]:
     checks: dict[str, str] = {}
     for name, value in (("code128", "READY"), ("qr", "READY")):
         try:
-            generate_barcode(value, name, settings, scale=1, height=settings.min_height)
+            generate_barcode(value, name, settings, scale=1, height=40, show_text=False)
             checks[f"render_{name}"] = "ok"
         except Exception as exc:  # pragma: no cover - only on broken installs
             logger.exception("startup self-test failed for %s", name)

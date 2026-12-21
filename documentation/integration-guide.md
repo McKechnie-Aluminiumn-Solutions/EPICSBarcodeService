@@ -21,17 +21,30 @@ the reporting section describes the generic mechanism those products use.
 ## Web pages (HTML)
 
 ```html
+<!-- Fixed layout slot: ask for the exact size, no CSS resizing needed -->
+<img src="http://barcode.internal:8000/barcode?value=EPICS-0001&format=code128&width=300&height=60"
+     alt="EPICS-0001" width="300" height="60">
+
+<!-- Natural width: let the data decide, fix only the height -->
 <img src="http://barcode.internal:8000/barcode?value=EPICS-0001&format=code128&scale=2&height=60"
-     alt="EPICS-0001" width="308" height="86">
+     alt="EPICS-0001" height="60">
 ```
 
 - Always URL-encode the value (`encodeURIComponent` in JavaScript).
 - Use `alt` with the encoded value so the information is still available if
   the image fails to load.
-- The response headers `X-Image-Width` / `X-Image-Height` (or a `HEAD`
-  request) give the pixel size if you need to reserve layout space.
-- For print stylesheets request a larger `scale` and let CSS scale the image
-  *down*; never scale a barcode image up in the browser.
+- **`width` and `height` are the exact pixel size of the returned image**, so
+  the HTML attributes can repeat them verbatim and no client-side stretching
+  occurs. When `width` is omitted it is derived from the data and `scale`;
+  read it from the `X-Image-Width` header (or a `HEAD` request) if you need
+  to reserve layout space, or leave the attribute off and let the browser
+  use the intrinsic size.
+- Prefer asking the service for the size you need over resizing in CSS. If
+  you must, request a larger `scale` and let CSS scale the image *down*;
+  never scale a barcode image up in the browser.
+- A `width` that is too narrow for the data returns a 400 (broken image)
+  rather than a squeezed barcode; size slots for the longest value you will
+  encode, or omit `width` and let the row grow.
 
 JavaScript example:
 
@@ -99,8 +112,13 @@ whose source is an expression that evaluates to a URL. Point that expression
 at this service:
 
 ```
-="http://barcode.internal:8000/barcode?value=" & Fields!ItemCode.Value & "&format=code128&scale=4&height=120"
+="http://barcode.internal:8000/barcode?value=" & Fields!ItemCode.Value & "&format=code128&width=400&height=120"
 ```
+
+With `width` and `height` set to the image control's size in pixels, the
+service returns exactly that raster and the report engine has nothing to
+resample. Omit `width` if item codes vary a lot in length and you prefer the
+image to keep its natural width.
 
 Guidelines that apply across products:
 
@@ -108,9 +126,13 @@ Guidelines that apply across products:
    function if the field may contain spaces or symbols (e.g. SSRS:
    `System.Web.HttpUtility.UrlEncode(Fields!ItemCode.Value)` or
    `Uri.EscapeDataString`).
-2. **Set the image sizing mode to "Fit proportional" / "Keep aspect ratio"**
-   and request a `scale` that is at least as large as the printed size needs
-   so the engine shrinks rather than enlarges.
+2. **Request the exact size the layout needs** (`width=` and `height=` are
+   the exact pixel size of the returned image) and set the image sizing mode
+   to "Original size" / "Clip" so the engine does not resample. Size the
+   `width` for the longest value the field can hold; a value that cannot fit
+   is rejected with HTTP 400 rather than squeezed. If the engine must scale,
+   use "Fit proportional" / "Keep aspect ratio" with a larger `scale` so it
+   shrinks rather than enlarges.
 3. **Use `text=false`** when the report prints the value separately.
 4. **Allow the report server to reach the service.** Report servers render
    server-side, so the service must be reachable from the report server, not
@@ -139,7 +161,7 @@ input.
 | Experimental URL | Works unchanged? | Notes |
 |---|---|---|
 | `/generate?data=X&type=code128` | Yes | |
-| `/generate?data=X&barcode_type=ean13&width=300&height=100` | Yes | `width` becomes `scale=round(width/100)` |
+| `/generate?data=X&barcode_type=ean13&width=300&height=100` | Yes | `width` becomes `scale=round(width/100)` (a bar-width hint, **not** the final image width); `height` is the exact final image height in pixels (the prototype treated it as an approximate bar height in millimetres) |
 | `/generate?...&output_format=base64` | Yes | Extra JSON fields added |
 | `/generate?data=X&type=unknown` | **No** - returns 400 | Previously rendered Code 128 silently |
 | `/types` | Yes | Longer list |
@@ -151,10 +173,18 @@ New integrations should use `/barcode` with `value`/`format`.
 ## Operational contract for integrators
 
 - Service is **read-only**: no request mutates state.
-- Limits (defaults): value <= 1024 characters, `scale` 1-20, `height`
-  10-1000 px, image <= 25 million pixels. Administrators may change these via
+- Limits (defaults): value <= 1024 characters, `scale` 1-20, `width`
+  1-10000 px, `height` 10-1000 px (and never below the symbol's own minimum
+  - see the API reference), image <= 25 million pixels. Administrators may
+  change these via
   environment variables; `/formats` and error messages reflect the active
   values.
 - No authentication. Deploy inside the trusted network or behind a reverse
   proxy that adds it. See the deployment guide.
 - Send `X-Request-ID` to correlate your logs with the service logs.
+- Exact-size guarantee: any supplied `width` and/or `height` is the exact
+  size of the delivered PNG; otherwise the service returns
+  `400 dimensions_too_small`. Width was added in BS-003.A (before that it
+  was always derived), height in BS-003 (before that `height` was the bar
+  height and the image was taller by margins and text). The legacy
+  `/generate?width=` is a scale hint, not an exact width.

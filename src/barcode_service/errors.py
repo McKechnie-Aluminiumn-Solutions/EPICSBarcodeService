@@ -61,6 +61,16 @@ class ImageTooLargeError(BarcodeError):
     code = "image_too_large"
 
 
+class DimensionsTooSmallError(BarcodeError):
+    """Requested image size cannot hold a valid symbol with its quiet zones."""
+
+    code = "dimensions_too_small"
+
+    def __init__(self, message: str, minimum: int, param: str = "height") -> None:
+        super().__init__(message, param=param)
+        self.minimum = minimum
+
+
 def _request_id(request: Request | None) -> str:
     if request is not None:
         from_scope = request.scope.get("state", {}).get("request_id")

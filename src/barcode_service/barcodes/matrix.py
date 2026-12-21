@@ -84,14 +84,38 @@ def encode_pdf417(value: str) -> EncodedSymbol:
     )
 
 
-def matrix_dimensions(symbol: EncodedSymbol, options: RenderOptions) -> tuple[int, int]:
+def natural_modules(symbol: EncodedSymbol) -> tuple[int, int]:
+    """Symbol size in modules including quiet zones (width, height)."""
     quiet = symbol.quiet_zone_modules
-    width = (symbol.module_width + 2 * quiet) * options.scale
-    height = (symbol.module_height * symbol.row_ratio + 2 * quiet) * options.scale
-    return width, height
+    return (
+        symbol.module_width + 2 * quiet,
+        symbol.module_height * symbol.row_ratio + 2 * quiet,
+    )
+
+
+def matrix_dimensions(symbol: EncodedSymbol, options: RenderOptions) -> tuple[int, int]:
+    """Exact output size for the given options.
+
+    Each requested dimension is honoured exactly. An unrequested dimension is
+    the symbol's natural size at ``scale``, except that square symbologies
+    (QR, Data Matrix) given only one dimension get a square canvas of that
+    size. Callers must have verified that the symbol fits (``service._fit``).
+    """
+    modules_w, modules_h = natural_modules(symbol)
+    natural_w = modules_w * options.scale
+    natural_h = modules_h * options.scale
+    width, height = options.width, options.height
+    if width is None and height is None:
+        return natural_w, natural_h
+    if width is None:
+        width = height if symbol.is_square else natural_w
+    if height is None:
+        height = width if symbol.is_square else natural_h
+    return max(width, natural_w), max(height, natural_h)
 
 
 def render_matrix(symbol: EncodedSymbol, options: RenderOptions) -> Image.Image:
+    """Rasterise with an integer pixel size per module, centred on the output canvas."""
     assert isinstance(symbol.pattern, list)
     quiet = symbol.quiet_zone_modules
     cols = symbol.module_width
@@ -103,9 +127,15 @@ def render_matrix(symbol: EncodedSymbol, options: RenderOptions) -> Image.Image:
             if cell:
                 for dy in range(symbol.row_ratio):
                     pixels[x + quiet, y * symbol.row_ratio + quiet + dy] = 0
-    if options.scale == 1:
+    if options.scale != 1:
+        base = base.resize(
+            (base.width * options.scale, base.height * options.scale),
+            resample=Image.Resampling.NEAREST,
+        )
+
+    canvas_w, canvas_h = matrix_dimensions(symbol, options)
+    if (canvas_w, canvas_h) == base.size:
         return base
-    return base.resize(
-        (base.width * options.scale, base.height * options.scale),
-        resample=Image.Resampling.NEAREST,
-    )
+    canvas = Image.new("1", (canvas_w, canvas_h), 1)
+    canvas.paste(base, ((canvas_w - base.width) // 2, (canvas_h - base.height) // 2))
+    return canvas
