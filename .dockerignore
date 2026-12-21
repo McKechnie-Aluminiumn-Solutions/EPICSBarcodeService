@@ -1,0 +1,32 @@
+# Keep the build context small and free of secrets/reference material.
+.git
+.gitattributes
+.gitignore
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+*.egg-info
+build
+dist
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+.env
+.idea
+.vscode
+
+# Not needed inside the image
+IMPORT
+prompts
+documentation
+skills
+tests
+compose.yaml
+Dockerfile
+.dockerignore
+AGENTS.md
+LICENSE
+requirements-dev.txt

@@ -1,0 +1,173 @@
+# Architecture
+
+## Overview
+
+The EPICS Barcode Service is a stateless HTTP service that turns a query
+string into a PNG barcode image. Every request is handled entirely in memory
+and independently of every other request; there is no database, cache store,
+queue or filesystem state. This keeps the service trivially horizontally
+scalable and safe to restart at any time.
+
+```
+Client (browser <img>, report engine, curl)
+        |
+        |  GET /barcode?value=...&format=...
+        v
++--------------------------------------------------------------+
+| Uvicorn (ASGI server, PID 1 in the container)                |
+|  +--------------------------------------------------------+  |
+|  | FastAPI application (barcode_service.app.create_app)   |  |
+|  |                                                        |  |
+|  |  RequestContextMiddleware  - request id, access log    |  |
+|  |  CORSMiddleware (optional) - BARCODE_CORS_ORIGINS      |  |
+|  |                                                        |  |
+|  |  api/routes.py   /barcode /generate /formats /types    |  |
+|  |  api/health.py   /health /ready                        |  |
+|  |  errors.py       exception handlers -> JSON errors     |  |
+|  |         |                                              |  |
+|  |         v                                              |  |
+|  |  barcodes/service.py  generate_barcode()               |  |
+|  |     registry.py  -> FormatSpec (name, aliases, rules)  |  |
+|  |     validation.py-> symbology value rules, check digits|  |
+|  |     gs1.py       -> GS1 AI parsing / FNC1 payload      |  |
+|  |     linear.py    -> python-barcode patterns + Pillow   |  |
+|  |     matrix.py    -> qrcode / ppf-datamatrix / pdf417gen|  |
+|  |                     + Pillow                           |  |
+|  +--------------------------------------------------------+  |
++--------------------------------------------------------------+
+```
+
+## Technology stack
+
+| Layer | Choice | Reason |
+|---|---|---|
+| Language | Python 3.12+ (3.13 in the image) | Retained from the experimental implementation |
+| Web framework | FastAPI | Retained; gives validation, OpenAPI and ASGI for free |
+| ASGI server | Uvicorn (`uvicorn[standard]`) | Production-grade, graceful shutdown, proxy header support |
+| Linear encoding | `python-barcode` | Mature pattern/check-digit implementation for Code 128/39, EAN, UPC, ITF, GS1-128 |
+| QR Code | `qrcode` | Pure Python, standard choice |
+| Data Matrix | `ppf-datamatrix` | Pure Python; replaces `pylibdmtx`, which needs a native library and no longer imports on Python 3.12+ |
+| PDF417 | `pdf417gen` | Pure Python |
+| Rasterisation | Pillow | Shared by all symbologies; integer pixel geometry |
+| Tests | pytest, `fastapi.testclient`, `zxing-cpp` | zxing-cpp decodes generated images to prove they are scannable |
+
+No native barcode libraries are required; the Docker image is
+`python:3.13-slim` plus wheels.
+
+## Source layout
+
+```
+src/barcode_service/
+  __init__.py          version
+  __main__.py          `python -m barcode_service` -> uvicorn
+  app.py               create_app(): wiring, lifespan self-test, root descriptor
+  config.py            Settings dataclass, BARCODE_* env parsing, validation
+  logging_config.py    text/JSON formatters, request-id context variable
+  middleware.py        RequestContextMiddleware (pure ASGI)
+  errors.py            BarcodeError hierarchy + exception handlers
+  healthcheck.py       stdlib-only probe for Docker HEALTHCHECK
+  api/
+    routes.py          /barcode, /generate, /formats, /types
+    health.py          /health, /ready
+    schemas.py         Pydantic response models (OpenAPI)
+  barcodes/
+    models.py          RenderOptions, EncodedSymbol, BarcodeImage
+    registry.py        FORMATS table and alias resolution
+    validation.py      per-symbology validators
+    gs1.py             GS1 AI table, parser, check digit, FNC1 payload
+    linear.py          1D encoders + rasteriser
+    matrix.py          2D encoders + rasteriser
+    service.py         generate_barcode() pipeline and limits
+```
+
+## Request processing
+
+1. **Middleware** assigns or validates an `X-Request-ID`, stores it in a
+   `ContextVar` (so every log line in the request carries it) and on the ASGI
+   scope (so the outermost error handler can still read it), then emits one
+   access-log line with method, path, status and duration.
+2. **FastAPI** parses and type-checks query parameters. Type failures are
+   converted by `errors.py` into the standard JSON error contract with HTTP
+   400 (`missing_parameter` / `invalid_parameter`).
+3. **Route handler** calls `generate_barcode()` and wraps the returned bytes in
+   a `Response` with `image/png`, cache and dimension headers.
+4. **Exception handlers** map `BarcodeError` subclasses to HTTP 400 with a
+   machine-readable code, `HTTPException` to 404/405, and anything else to a
+   masked HTTP 500 that is logged with a stack trace.
+
+## Barcode generation flow (`barcodes/service.py`)
+
+```
+resolve_format(name)      -> FormatSpec or UnsupportedFormatError
+length guard              -> ValueTooLongError (BARCODE_MAX_VALUE_LENGTH)
+resolve_options()         -> RenderOptions or InvalidOptionError (scale/height bounds)
+spec.validator(value)     -> normalised value or InvalidValueError (rules, check digits)
+spec.encoder(value)       -> EncodedSymbol (module pattern) or InvalidValueError
+estimate dimensions       -> ImageTooLargeError before any allocation
+render (linear | matrix)  -> PIL.Image
+pixel budget re-check     -> ImageTooLargeError
+PNG encode                -> BarcodeImage(bytes, media_type, width, height, format)
+```
+
+Key design points:
+
+- **Encoders only produce module patterns.** `python-barcode` is used for its
+  `build()` output (a `'1'/'0'` string) and check-digit logic, not its
+  millimetre-based `ImageWriter`. The 2D libraries likewise return module
+  grids. All rasterisation happens in `linear.py` / `matrix.py` with an exact
+  integer number of pixels per module, which maximises scan reliability and
+  makes output dimensions predictable (`(modules + quiet zones) x scale`).
+- **Human-readable text** is drawn with the DejaVu Sans Mono font bundled with
+  python-barcode, sized from `scale` and shrunk to fit the bar width.
+- **GS1-128** values are parsed from bracket notation into elements, each
+  checked against an AI table (length, numeric/CSET 82, check digit). The
+  Code 128 payload places FNC1 after variable-length elements that are not
+  last; `python-barcode`'s `Gs1_128` class adds the leading FNC1.
+- **Resource limits** are enforced twice: an estimate before rendering (so a
+  hostile request cannot allocate a huge bitmap) and the actual size after.
+- **Determinism**: identical parameters always produce identical bytes, which
+  is why responses carry `Cache-Control: public, max-age=..., immutable`.
+
+## Configuration
+
+`config.Settings` is a frozen dataclass populated from `BARCODE_*` environment
+variables by `load_settings()`. Every value is validated at startup; an
+invalid value exits with code 2 and a message on stderr. The full list is in
+the [deployment guide](deployment-guide.md#environment-variables).
+
+The application factory receives a `Settings` instance (`create_app(settings)`),
+so tests construct settings directly without touching the environment.
+
+## Logging
+
+One handler on the root logger writes to stdout in either text or JSON lines
+(`BARCODE_LOG_FORMAT`). Uvicorn's own access log is disabled and replaced by
+the middleware's single structured line per request. Docker captures stdout,
+so `docker logs` / `docker compose logs` show everything.
+
+## Concurrency model
+
+Route handlers are plain `def` functions, so FastAPI runs them on the
+threadpool; rendering is CPU-bound and takes single-digit milliseconds. The
+service holds no shared mutable state apart from a small `lru_cache` of
+loaded fonts, so concurrent requests cannot interfere. `BARCODE_WORKERS` can
+start several Uvicorn worker processes when a single core is insufficient.
+
+## Runtime dependencies
+
+Pinned in `requirements.txt` (used for the Docker image) and expressed as
+compatible ranges in `pyproject.toml` (used for local installs). Development
+and test dependencies are in `requirements-dev.txt` / the `dev` extra.
+
+## Design decisions and trade-offs
+
+| Decision | Rationale |
+|---|---|
+| Stateless, no cache | Render cost (~2-10 ms) is lower than a network cache round trip; HTTP caching headers let clients cache instead. Removes Redis. |
+| No async job queue | Generation is synchronous and fast; Celery added failure modes without benefit. |
+| No dashboard UI | Out of scope for an image service; `/docs` provides interactive exploration. |
+| Reject unknown formats | Silent Code 128 fallback hid client bugs. |
+| Verify supplied check digits | Prevents printing a barcode that differs from what the caller believes it encodes. |
+| `scale` instead of `width` | A pixel-per-module parameter gives exact, scanner-friendly output; `width` is still accepted on the legacy route as a hint. |
+| Custom rasteriser | Avoids fractional module widths at small sizes and unifies 1D/2D rendering. |
+| Pure-Python Data Matrix | Removes a native dependency and a Python 3.12+ incompatibility. |

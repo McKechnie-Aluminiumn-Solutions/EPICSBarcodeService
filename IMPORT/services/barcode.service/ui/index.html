@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Barcode Dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+
+  <h1>📊 Barcode Dashboard</h1>
+
+  <!-- System status -->
+  <div id="status"></div>
+
+  <!-- Input -->
+  <input id="data" placeholder="Enter data" />
+  
+  <select id="type">
+    <option value="code128">code128</option>
+    <option value="ean13">ean13</option>
+    <option value="qr">qr</option>
+    <option value="datamatrix">datamatrix</option>
+    <option value="pdf417">pdf417</option>
+    <option value="gs1">gs1</option>
+  </select>
+
+  <button onclick="generate()">Generate</button>
+
+  <!-- Output -->
+  <div id="result"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+# EPICS Barcode Service - standalone deployment.
+#
+#   docker compose up -d --build
+#   curl "http://localhost:8000/barcode?value=EPICS-0001&format=code128" -o code.png
+#
+# Override the published port with BARCODE_PUBLISHED_PORT (host side) or any
+# BARCODE_* application variable via the environment or a .env file.
+
+services:
+  barcode:
+    image: epics-barcode-service:${BARCODE_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: epics-barcode-service
+    restart: unless-stopped
+    ports:
+      - "${BARCODE_PUBLISHED_PORT:-8000}:8000"
+    environment:
+      BARCODE_LOG_LEVEL: ${BARCODE_LOG_LEVEL:-INFO}
+      BARCODE_LOG_FORMAT: ${BARCODE_LOG_FORMAT:-json}
+      BARCODE_DOCS_ENABLED: ${BARCODE_DOCS_ENABLED:-true}
+      BARCODE_CACHE_MAX_AGE: ${BARCODE_CACHE_MAX_AGE:-3600}
+      BARCODE_MAX_VALUE_LENGTH: ${BARCODE_MAX_VALUE_LENGTH:-1024}
+      BARCODE_MAX_IMAGE_PIXELS: ${BARCODE_MAX_IMAGE_PIXELS:-25000000}
+      BARCODE_CORS_ORIGINS: ${BARCODE_CORS_ORIGINS:-}
+      BARCODE_ROOT_PATH: ${BARCODE_ROOT_PATH:-}
+    healthcheck:
+      test: ["CMD", "python", "-m", "barcode_service.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "${BARCODE_CPU_LIMIT:-1.0}"
+          memory: ${BARCODE_MEMORY_LIMIT:-256M}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

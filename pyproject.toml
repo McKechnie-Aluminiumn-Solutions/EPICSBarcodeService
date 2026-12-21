@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "epics-barcode-service"
+version = "1.0.0"
+description = "Stateless HTTP barcode image service (Code 128, Code 39, EAN, UPC, ITF, GS1-128, QR, Data Matrix, PDF417)"
+readme = "README.md"
+license = "Unlicense"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.30,<1",
+    "python-barcode>=0.15,<1",
+    "pillow>=10,<14",
+    "qrcode>=8,<9",
+    "pdf417gen>=0.8,<1",
+    "ppf-datamatrix>=0.2,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "httpx2>=2",
+    "zxing-cpp>=2.2",
+]
+
+[project.scripts]
+barcode-service = "barcode_service.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "docker: tests that build and run the container image (set BARCODE_DOCKER_TESTS=1 to enable)",
+]
+filterwarnings = [
+    "error::DeprecationWarning:barcode_service",
+]
