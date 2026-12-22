@@ -90,6 +90,9 @@ def error_response(
     if param:
         body["param"] = param
     request_id = _request_id(request)
+    if request is not None:
+        # Lets the middleware attach the error code to the diagnostics record.
+        request.scope.setdefault("state", {})["error_code"] = code
     return JSONResponse(
         status_code=status_code,
         content={"error": body, "request_id": request_id},
@@ -122,7 +125,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-        code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "http_error")
+        code = {403: "forbidden", 404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "http_error")
         message = exc.detail if isinstance(exc.detail, str) else "Request failed."
         response = error_response(exc.status_code, code, message, request=request)
         if exc.headers:

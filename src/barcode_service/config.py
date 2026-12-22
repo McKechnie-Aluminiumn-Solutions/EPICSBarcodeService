@@ -6,6 +6,7 @@ All variables use the ``BARCODE_`` prefix. Values are read once at startup via
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass, field, fields
 
@@ -48,6 +49,16 @@ class Settings:
     # HTTP caching (seconds). 0 disables caching headers.
     cache_max_age: int = 3600
 
+    # Reverse proxies whose X-Forwarded-* headers are trusted (IPs or CIDRs).
+    trusted_proxies: tuple[str, ...] = field(default=("127.0.0.1",))
+
+    # Diagnostics (read-only dashboard and API)
+    diagnostics_enabled: bool = True
+    diagnostics_history_limit: int = 100
+    # Client networks allowed to read diagnostics (IPs or CIDRs). Empty = any
+    # client, matching the service's existing trust model.
+    diagnostics_allowed_networks: tuple[str, ...] = field(default=())
+
     def __post_init__(self) -> None:
         if not 1 <= self.port <= 65535:
             raise ConfigurationError("port must be between 1 and 65535")
@@ -57,6 +68,14 @@ class Settings:
             raise ConfigurationError("log_format must be 'text' or 'json'")
         if self.log_level.upper() not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
             raise ConfigurationError(f"unsupported log_level {self.log_level!r}")
+        if not 10 <= self.diagnostics_history_limit <= 10_000:
+            raise ConfigurationError("diagnostics_history_limit must be between 10 and 10000")
+        for name in ("trusted_proxies", "diagnostics_allowed_networks"):
+            for entry in getattr(self, name):
+                try:
+                    ipaddress.ip_network(entry, strict=False)
+                except ValueError as exc:
+                    raise ConfigurationError(f"{name} entry {entry!r} is not an IP address or CIDR") from exc
         if self.max_value_length < 1:
             raise ConfigurationError("max_value_length must be at least 1")
         if not 1 <= self.min_scale <= self.max_scale:
@@ -112,7 +131,7 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
             values[f.name] = _parse_bool(env_name, raw)
         elif f.type in ("int", int):
             values[f.name] = _parse_int(env_name, raw)
-        elif f.name == "cors_origins":
+        elif f.name in ("cors_origins", "trusted_proxies", "diagnostics_allowed_networks"):
             values[f.name] = _parse_csv(raw)
         else:
             values[f.name] = raw.strip()

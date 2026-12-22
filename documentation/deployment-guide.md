@@ -96,10 +96,16 @@ a `Configuration error:` message.
 | `BARCODE_MAX_WIDTH` | `10000` | Maximum `width` request (exact image width in pixels; minimum is 1 and a symbol's own minimum may be higher) |
 | `BARCODE_MAX_IMAGE_PIXELS` | `25000000` | Maximum width x height of any generated image |
 | `BARCODE_CACHE_MAX_AGE` | `3600` | `Cache-Control` max-age in seconds; `0` sends `no-store` |
+| `BARCODE_TRUSTED_PROXIES` | `127.0.0.1` | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For`/`X-Forwarded-Proto` are trusted. Any other peer's forwarded headers are ignored. |
+| `BARCODE_DIAGNOSTICS_ENABLED` | `true` | Serve the read-only `/diagnostics` dashboard and `/api/diagnostics/*` endpoints. `false` removes the routes (404). Request accounting still runs in memory either way. |
+| `BARCODE_DIAGNOSTICS_HISTORY_LIMIT` | `100` | Number of most recent workload transactions kept in memory (10-10000) and the cap for the API `limit` parameter |
+| `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS` | empty | Comma-separated IPs/CIDRs allowed to read diagnostics (dashboard, assets and API). Empty = any client. Others get `403 forbidden`. |
 
 Compose-only variables (read by `compose.yaml`, not the application):
 `BARCODE_PUBLISHED_PORT`, `BARCODE_IMAGE_TAG`, `BARCODE_CPU_LIMIT`,
-`BARCODE_MEMORY_LIMIT`.
+`BARCODE_MEMORY_LIMIT`. Variables not listed in `compose.yaml` (such as the
+diagnostics ones) can still be passed through a `.env` file by adding them to
+the `environment:` block, or with `docker run -e`.
 
 ## Port configuration
 
@@ -112,10 +118,38 @@ Compose-only variables (read by `compose.yaml`, not the application):
 ## Reverse proxy
 
 When publishing under a path prefix (e.g. `https://intranet/barcodes/`), set
-`BARCODE_ROOT_PATH=/barcodes` and have the proxy forward
-`X-Forwarded-Proto`/`X-Forwarded-For` (Uvicorn runs with `proxy_headers`
-enabled). A TLS-terminating proxy is the recommended place to add
+`BARCODE_ROOT_PATH=/barcodes`, have the proxy send
+`X-Forwarded-For`/`X-Forwarded-Proto`, and list the proxy's address in
+`BARCODE_TRUSTED_PROXIES` (e.g. `BARCODE_TRUSTED_PROXIES=172.18.0.10`).
+Forwarded headers from any other address are ignored, so without this
+setting the diagnostics caller column shows the proxy's address labelled
+`direct`. A TLS-terminating proxy is the recommended place to add
 authentication if the service must be exposed beyond the trusted network.
+
+Note for Docker: the TCP peer seen by the container is whatever address the
+Docker network/NAT presents (the bridge gateway on Docker Desktop, the real
+LAN address on most Linux hosts with the default iptables publishing). Check
+the `caller` column against a known client before relying on it.
+
+## Diagnostics access
+
+The dashboard exposes uptime, request counts, durations and **caller IP
+addresses**. By default it is readable by any client that can reach the
+service - the same trust model the barcode API already has (no
+authentication, see [Network trust boundary](#network-trust-boundary)).
+Options, in increasing strictness:
+
+1. Leave the default on a trusted internal network.
+2. `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS=10.20.0.0/16,192.168.1.50` - only
+   those client networks can open `/diagnostics` and `/api/diagnostics/*`
+   (evaluated on the resolved caller address, so it also works behind a
+   trusted proxy).
+3. Put an authenticating reverse proxy in front of `/diagnostics` and
+   `/api/diagnostics`.
+4. `BARCODE_DIAGNOSTICS_ENABLED=false` to remove the routes entirely.
+
+Diagnostics data is in-memory and per process: it resets on restart and,
+with `BARCODE_WORKERS>1`, each worker reports only its own share.
 
 ## Health verification
 

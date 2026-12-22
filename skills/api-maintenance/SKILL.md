@@ -20,6 +20,8 @@ clients observe.
 | `GET /health` | `{"status":"ok","service":...,"version":...}` always 200 |
 | `GET /ready` | 200 `ready` / 503 `not_ready` with `checks` |
 | `GET /` | Service descriptor |
+| `GET /api/diagnostics/summary`, `/transactions?limit=`, `/load?hours=` | Read-only JSON diagnostics (process-local); GET only; guarded by `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS`; removed when `BARCODE_DIAGNOSTICS_ENABLED=false` |
+| `GET /diagnostics`, `/static/diagnostics.{js,css}` | Dashboard page and assets (not in OpenAPI) |
 
 Image responses carry `Content-Disposition`, `Cache-Control`,
 `X-Barcode-Format`, `X-Image-Width`, `X-Image-Height`, `X-Request-ID`.
@@ -31,9 +33,23 @@ Error responses are always:
 ```
 
 with codes `missing_parameter`, `invalid_parameter`, `unsupported_format`,
-`invalid_value`, `value_too_long`, `image_too_large`, `dimensions_too_small`, `not_found`,
-`method_not_allowed`, `internal_error`. Client errors are HTTP 400; never
-leak exception text in 500s.
+`invalid_value`, `value_too_long`, `image_too_large`, `dimensions_too_small`, `forbidden`, `not_found`,
+`method_not_allowed`, `internal_error`. Client errors are HTTP 400 (403 for
+the diagnostics network guard); never leak exception text in 500s.
+
+## Diagnostics accounting (do not break)
+
+- Every request is counted once in `RequestContextMiddleware`'s `finally`
+  block; do not add per-route counting.
+- New routes are workload by default. If a new route is operational
+  (probe/doc/diagnostic) add it to `EXCLUDED_PATHS`/`EXCLUDED_PREFIXES` in
+  `diagnostics/collector.py` and to the documented exclusion list.
+- New error codes must flow through `error_response()` so the code lands on
+  `scope["state"]["error_code"]` and therefore in the transaction `detail`.
+- Never put query values, bodies or headers into transaction records; only
+  the response-header detail (`format`, `width`, `height`) and the error code.
+- Diagnostics routes stay GET-only and must keep the `require_diagnostics_access`
+  dependency.
 
 ## Rules
 

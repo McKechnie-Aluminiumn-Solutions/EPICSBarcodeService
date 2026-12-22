@@ -208,4 +208,69 @@ curl -o label.png "http://localhost:8000/barcode?value=EPICS-0001&format=code128
 /formats      full description
 /types        plain list of accepted identifiers
 /docs         interactive API explorer
+/diagnostics  read-only service diagnostics
 ```
+
+## Diagnostics screen
+
+Open `http://<host>:<port>/diagnostics` (for the Compose deployment,
+`http://<host>:8099/diagnostics`). The page is read-only: it shows what the
+service has been doing since it started and offers no controls that change
+anything. The top bar links to **Diagnostics**, the interactive **API docs**
+and the **Service info** descriptor.
+
+### Summary cards
+
+| Card | Meaning |
+|---|---|
+| Uptime | Time since this service process started (and the start time). Resets when the service restarts. |
+| Total requests | Barcode workload requests handled since start (see "what is counted" below). |
+| Successful | Requests that ended with HTTP status below 400. |
+| Failed | Requests that ended with HTTP status 400 or higher (e.g. invalid values, unknown formats, unknown URLs) or crashed. |
+| Servicing rate | Requests per second over the last 60 seconds; the lifetime average is shown underneath. |
+
+### Request load graph
+
+A bar per 5-minute slot for the last 24 hours, green for successful and red
+for failed requests, labelled in **your local time** (the data is kept in
+UTC). A dashed blue line marks when the service process started; slots before
+it are empty because nothing was recorded then. Hover a bar for the exact
+counts. When nothing has been requested in the window the panel says so.
+
+### Recent transactions
+
+The newest requests first, up to the retained number configured by the
+administrator (default 100; the caption shows "showing N of M retained").
+Columns:
+
+- **Time (local)** - when the request completed.
+- **Call** - method and path, e.g. `GET /barcode`. Query values (the encoded
+  data) are deliberately not shown or stored.
+- **Caller** - the client IP address and how it was determined: `direct`
+  (the connecting address), `via proxy` (supplied by a trusted reverse proxy)
+  or `unknown`. There is no login, so no user names appear. Behind NAT or an
+  untrusted proxy many users can share one address.
+- **Status / Outcome** - HTTP status and success/failed.
+- **Duration** - server processing time in milliseconds.
+- **Details** - format and image size for successful images, or the error
+  code (`invalid_value`, `dimensions_too_small`, `unsupported_format`, ...)
+  for failures.
+
+### Auto-refresh
+
+The **Auto-refresh** dropdown offers **30 seconds, 1 minute, 5 minutes and
+10 minutes**; it starts at **1 minute**. Data is fetched when the page opens
+and then at the chosen interval; changing the choice simply reschedules the
+next refresh. A refresh never starts while the previous one is still running.
+The badge next to the dropdown shows **Live** after a successful refresh,
+**Stale** if a later refresh failed (the last good data stays on screen) or
+**Unavailable** if nothing could be loaded; "Last successful refresh" shows
+the time of the most recent good update. The page never reloads itself.
+
+### What is counted
+
+Only barcode workload is counted: `/barcode`, `/generate`, `/formats`,
+`/types`, the service descriptor and requests for unknown URLs. Health
+probes, the API documentation and the diagnostics page and API itself are
+excluded, so watching the dashboard does not inflate the numbers. Figures are
+for the running process only and start from zero after each restart.

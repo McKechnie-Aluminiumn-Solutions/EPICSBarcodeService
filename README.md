@@ -55,6 +55,8 @@ with the input.
   table with automatic FNC1 separators.
 - Limits on value length, scale, height and total pixels; masked 500s.
 - `/health` and `/ready` probes; request-id correlation; text or JSON logs.
+- Read-only diagnostics dashboard (`/diagnostics`) and JSON API: uptime,
+  counters, servicing rate, 24-hour load graph, recent sanitized transactions.
 - OpenAPI docs at `/docs`.
 - Legacy-compatible `/generate` and `/types` routes.
 - Non-root, read-only, multi-stage Docker image with health check and Compose file.
@@ -70,9 +72,11 @@ No native barcode libraries are required.
 ```
 .
 ├── src/barcode_service/      application package (see documentation/architecture.md)
-│   ├── api/                  HTTP routes, health, schemas
-│   └── barcodes/             validation, GS1, encoders, rasterisers, registry
-├── tests/                    unit, api and docker test suites
+│   ├── api/                  HTTP routes, health, diagnostics API, schemas
+│   ├── barcodes/             validation, GS1, encoders, rasterisers, registry
+│   ├── diagnostics/          in-memory request accounting (collector)
+│   └── dashboard/            read-only diagnostics page (HTML/CSS/JS, no build step)
+├── tests/                    unit, api, docker (pytest) and dashboard (node --test) suites
 ├── documentation/            architecture, API, user, integration, deployment, management, legacy review
 ├── prompts/                  development prompts and their .response.md records (flat)
 ├── skills/                   project-specific agent skills
@@ -87,6 +91,7 @@ No native barcode libraries are required.
 
 - **Docker route**: Docker Engine with Compose v2.
 - **Local route**: Python 3.12 or newer and `pip`. Validated with Python 3.13.
+  Node.js 18+ is only needed to run the dashboard logic tests.
 
 ## Local installation
 
@@ -130,6 +135,10 @@ optional). The most relevant:
 | `BARCODE_MAX_SCALE` / `BARCODE_MAX_HEIGHT` / `BARCODE_MAX_WIDTH` | `20` / `1000` / `10000` | Rendering bounds |
 | `BARCODE_MAX_IMAGE_PIXELS` | `25000000` | Max image area |
 | `BARCODE_CACHE_MAX_AGE` | `3600` | `Cache-Control` max-age (0 = `no-store`) |
+| `BARCODE_TRUSTED_PROXIES` | `127.0.0.1` | Proxies whose `X-Forwarded-*` headers are trusted |
+| `BARCODE_DIAGNOSTICS_ENABLED` | `true` | Serve `/diagnostics` and `/api/diagnostics/*` |
+| `BARCODE_DIAGNOSTICS_HISTORY_LIMIT` | `100` | Recent transactions kept (10-10000) |
+| `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS` | empty | Client networks allowed to read diagnostics (empty = any) |
 
 Full list: [documentation/deployment-guide.md](documentation/deployment-guide.md#environment-variables).
 Invalid values stop startup with exit code 2 and an explanatory message.
@@ -208,13 +217,32 @@ Details: [documentation/deployment-guide.md](documentation/deployment-guide.md).
 
 Docker: `docker inspect --format '{{.State.Health.Status}}' epics-barcode-service`.
 
+## Diagnostics dashboard
+
+A **read-only** diagnostics screen is served at `/diagnostics`
+(`http://localhost:8099/diagnostics` for the Compose deployment). It shows
+uptime, total/successful/failed workload requests, the servicing rate (last
+60 s), a rolling 24-hour load graph in 5-minute buckets, and the latest
+transactions (sanitized: method + path, caller IP, status, duration, format
+or error code - never barcode values). Auto-refresh is selectable between
+30 s / 1 min / 5 min / 10 min (default 1 min). The same data is available as
+JSON from `/api/diagnostics/summary`, `/api/diagnostics/transactions` and
+`/api/diagnostics/load`.
+
+Figures are per process and in memory (reset on restart). Health probes,
+docs and the dashboard itself are excluded from the counts. Access can be
+limited with `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS` or the feature disabled
+with `BARCODE_DIAGNOSTICS_ENABLED=false`; see the
+[deployment guide](documentation/deployment-guide.md#diagnostics-access).
+
 ## Testing
 
 ```bash
 pytest                                   # unit + API tests (Docker tests auto-skip)
-pytest tests/unit                        # generation, GS1, configuration
-pytest tests/api                         # HTTP contract, errors, legacy routes, concurrency
+pytest tests/unit                        # generation, GS1, dimensions, diagnostics collector, configuration
+pytest tests/api                         # HTTP contract, errors, legacy routes, diagnostics API, concurrency
 BARCODE_DOCKER_TESTS=1 pytest -m docker  # build image, run container, probe health, decode a barcode
+node --test tests/dashboard              # dashboard polling/formatting/chart logic (Node 18+)
 ```
 
 PowerShell: `$env:BARCODE_DOCKER_TESTS="1"; pytest -m docker`.

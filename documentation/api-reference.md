@@ -19,6 +19,8 @@ for the assumed trust boundary.
 | GET | `/health` | Liveness probe |
 | GET | `/ready` | Readiness probe (runs a render self-test at startup) |
 | GET | `/` | Service descriptor (version, formats, endpoint map) |
+| GET | `/diagnostics` | Read-only diagnostics dashboard (HTML) |
+| GET | `/api/diagnostics/summary`, `/api/diagnostics/transactions`, `/api/diagnostics/load` | Read-only diagnostics API (see [Diagnostics](#diagnostics-read-only)) |
 | GET | `/docs`, `/redoc`, `/openapi.json` | API documentation (optional) |
 
 ---
@@ -271,9 +273,147 @@ stack is broken.
   "service": "epics-barcode-service",
   "version": "1.0.0",
   "formats": ["code128", "code39", "ean13", "ean8", "upca", "itf", "gs1-128", "qr", "datamatrix", "pdf417"],
-  "endpoints": {"barcode": "/barcode?value=EPICS-0001&format=code128", "...": "..."}
+  "endpoints": {"barcode": "/barcode?value=EPICS-0001&format=code128", "diagnostics": "/diagnostics", "...": "..."}
 }
 ```
+
+---
+
+## Diagnostics (read-only)
+
+A dashboard at `GET /diagnostics` and three JSON endpoints expose
+process-local request statistics. They are **GET-only**; nothing in this API
+changes barcode behaviour, configuration or the recorded history. All
+timestamps are UTC ISO-8601 with millisecond precision and a `Z` suffix.
+
+### Scope and definitions
+
+| Term | Definition |
+|---|---|
+| Workload request | Any request **except** `/health`, `/ready`, `/docs*`, `/redoc`, `/openapi.json`, `/diagnostics`, `/static/*` and `/api/diagnostics/*`. `/barcode`, `/generate`, `/formats`, `/types`, `/` and unknown paths (404s) are workload. The excluded sets are returned in the summary. |
+| Successful | Final HTTP status `< 400` |
+| Failed | Final HTTP status `>= 400` (including handled validation errors) or an unhandled exception (recorded as 500 even if no response could be sent) |
+| Counted when | Exactly once, at request completion, in the request middleware |
+| Caller | `id` = IP address or `unknown`; `source` = `direct_ip` (TCP peer), `trusted_proxy_ip` (right-most non-proxy address in `X-Forwarded-For`, only when the TCP peer is in `BARCODE_TRUSTED_PROXIES`), or `unknown` (no/invalid address). The service has no authentication, so no `authenticated` source is ever produced. |
+| Scope | Process-local, in memory. Counters start at 0 when the process starts and are lost on restart. With `BARCODE_WORKERS > 1` every worker process has independent counters and a request is served by, and counted in, only one of them. |
+
+Transactions never contain query strings, barcode values, request bodies or
+headers. `detail` holds only the canonical format, image size and the error
+code (`invalid_value`, `dimensions_too_small`, ...).
+
+### Access
+
+- `BARCODE_DIAGNOSTICS_ENABLED=false` removes all diagnostics routes (404).
+- `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS` (comma-separated IPs/CIDRs)
+  restricts the dashboard, its assets and the API to those client networks;
+  other clients receive `403 forbidden`. When empty (default) any client that
+  can reach the service can read diagnostics, consistent with the service's
+  existing no-authentication trust model. See the deployment guide before
+  exposing the service beyond a trusted network.
+- Diagnostics requests themselves are never counted as workload.
+
+### `GET /api/diagnostics/summary`
+
+```json
+{
+  "snapshot_at": "2026-12-21T21:10:40.602Z",
+  "started_at": "2026-12-21T21:10:37.906Z",
+  "uptime_seconds": 2.696,
+  "process_id": 812,
+  "scope": "process-local",
+  "requests": {"total": 16, "successful": 13, "failed": 3},
+  "rate": {
+    "window_seconds": 60,
+    "recent_requests": 16,
+    "recent_per_second": 5.9356,
+    "lifetime_per_second": 5.935633
+  },
+  "history": {"limit": 100, "stored": 16},
+  "classification": {"success": "status < 400", "failed": "status >= 400 or unhandled exception"},
+  "excluded_paths": ["/diagnostics", "/docs", "/health", "/openapi.json", "/ready", "/redoc"],
+  "excluded_prefixes": ["/api/diagnostics", "/static/", "/docs/"]
+}
+```
+
+- `uptime_seconds` is measured with a monotonic clock; `started_at` is the
+  wall-clock UTC start time.
+- `rate.recent_per_second` = workload requests completed in the last
+  `window_seconds` (60) divided by `min(60, uptime)` (never less than 1 s), so
+  a process younger than a minute reports its rate over its actual age.
+  `lifetime_per_second` = `total / uptime_seconds` (0 when uptime is 0).
+- `total = successful + failed` always holds.
+
+### `GET /api/diagnostics/transactions?limit=N`
+
+| Parameter | Default | Rule |
+|---|---|---|
+| `limit` | configured history limit | Integer `>= 1`; values above `BARCODE_DIAGNOSTICS_HISTORY_LIMIT` are capped to it. `0`, negatives and non-integers return `400 invalid_parameter`. |
+
+```json
+{
+  "snapshot_at": "2026-12-21T21:10:40.620Z",
+  "limit": 100,
+  "history_limit": 100,
+  "count": 2,
+  "transactions": [
+    {
+      "timestamp": "2026-12-21T21:10:40.602Z",
+      "method": "GET",
+      "path": "/barcode",
+      "status": 400,
+      "success": false,
+      "duration_ms": 0.74,
+      "caller": {"id": "192.168.1.20", "source": "direct_ip"},
+      "request_id": "d3afce98f2bd444a8075ef6a3c44de07",
+      "detail": {"error": "invalid_value"}
+    },
+    {
+      "timestamp": "2026-12-21T21:10:40.590Z",
+      "method": "GET",
+      "path": "/barcode",
+      "status": 200,
+      "success": true,
+      "duration_ms": 2.31,
+      "caller": {"id": "192.168.1.20", "source": "direct_ip"},
+      "request_id": "ee1efdcb2f0e4a1f8d3c54916db45771",
+      "detail": {"format": "code128", "width": "300", "height": "50"}
+    }
+  ]
+}
+```
+
+Newest first. `timestamp` is the completion time.
+
+### `GET /api/diagnostics/load?hours=H`
+
+| Parameter | Default | Rule |
+|---|---|---|
+| `hours` | `24` | Integer 1-24; otherwise `400 invalid_parameter`. |
+
+```json
+{
+  "snapshot_at": "2026-12-21T21:10:40.630Z",
+  "history_start": "2026-12-21T21:10:37.906Z",
+  "bucket_seconds": 300,
+  "hours": 24,
+  "buckets": [
+    {"start": "2026-12-20T21:15:00.000Z", "total": 0, "success": 0, "failed": 0},
+    {"start": "2026-12-21T21:10:00.000Z", "total": 16, "success": 13, "failed": 3}
+  ]
+}
+```
+
+- Always `hours x 12` buckets (288 for 24 h), oldest first, each starting on
+  a UTC 5-minute boundary; the last bucket is the current, still-filling one.
+- Buckets before `history_start` are necessarily zero (the process did not
+  exist); the dashboard marks process start on the chart.
+- Buckets older than 24 hours are discarded as new requests arrive; lifetime
+  counters in the summary are not affected.
+
+### `GET /diagnostics`, `GET /static/diagnostics.js|css`
+
+The dashboard page and its two assets (`Cache-Control: no-store`). Subject to
+the same access rules. Not part of the OpenAPI document.
 
 ---
 
@@ -297,6 +437,7 @@ All errors are JSON:
 | 400 | `value_too_long` | Value longer than `BARCODE_MAX_VALUE_LENGTH` |
 | 400 | `image_too_large` | Resulting bitmap would exceed `BARCODE_MAX_IMAGE_PIXELS` |
 | 400 | `dimensions_too_small` | `width` or `height` cannot hold the symbol with its quiet zones (and text, if enabled); `param` names the dimension and the message states the minimum |
+| 403 | `forbidden` | Diagnostics requested from a client network not in `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS` |
 | 404 | `not_found` | Unknown path |
 | 405 | `method_not_allowed` | e.g. `POST /barcode` |
 | 500 | `internal_error` | Unexpected failure; details are logged with the `request_id`, never returned |
@@ -307,5 +448,13 @@ safe to show to end users.
 ## Request correlation
 
 Send `X-Request-ID: <1-64 chars of [A-Za-z0-9._:-]>` to have the id echoed
-in the response header, the JSON error body and every log line for that
-request. Otherwise a random id is generated.
+in the response header, the JSON error body, every log line for that
+request and the diagnostics transaction record. Otherwise a random id is
+generated.
+
+## Forwarded headers
+
+`X-Forwarded-For` and `X-Forwarded-Proto` are honoured **only** when the TCP
+peer is listed in `BARCODE_TRUSTED_PROXIES` (default `127.0.0.1`). From any
+other peer they are ignored, so callers cannot spoof their identity in the
+diagnostics or switch the scheme used in generated documentation URLs.

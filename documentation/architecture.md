@@ -6,27 +6,31 @@ The EPICS Barcode Service is a stateless HTTP service that turns a query
 string into a PNG barcode image. Every request is handled entirely in memory
 and independently of every other request; there is no database, cache store,
 queue or filesystem state. This keeps the service trivially horizontally
-scalable and safe to restart at any time.
+scalable and safe to restart at any time. The only in-process state is the
+read-only diagnostics collector (request counters and a bounded recent
+history), which is observability data, not application state.
 
 ```
-Client (browser <img>, report engine, curl)
-        |
-        |  GET /barcode?value=...&format=...
-        v
+Client (browser <img>, report engine, curl)        Operator browser
+        |                                                 |
+        |  GET /barcode?value=...&format=...              |  GET /diagnostics, /api/diagnostics/*
+        v                                                 v
 +--------------------------------------------------------------+
 | Uvicorn (ASGI server, PID 1 in the container)                |
 |  +--------------------------------------------------------+  |
 |  | FastAPI application (barcode_service.app.create_app)   |  |
 |  |                                                        |  |
-|  |  RequestContextMiddleware  - request id, access log    |  |
+|  |  RequestContextMiddleware  - caller id, request id,    |  |
+|  |                              access log, diagnostics   |  |
 |  |  CORSMiddleware (optional) - BARCODE_CORS_ORIGINS      |  |
 |  |                                                        |  |
-|  |  api/routes.py   /barcode /generate /formats /types    |  |
-|  |  api/health.py   /health /ready                        |  |
-|  |  errors.py       exception handlers -> JSON errors     |  |
-|  |         |                                              |  |
-|  |         v                                              |  |
-|  |  barcodes/service.py  generate_barcode()               |  |
+|  |  api/routes.py      /barcode /generate /formats /types |  |
+|  |  api/health.py      /health /ready                     |  |
+|  |  api/diagnostics.py /api/diagnostics/* /diagnostics    |  |
+|  |  errors.py          exception handlers -> JSON errors  |  |
+|  |         |                        |                     |  |
+|  |         v                        v                     |  |
+|  |  barcodes/service.py      diagnostics/collector.py     |  |
 |  |     registry.py  -> FormatSpec (name, aliases, rules)  |  |
 |  |     validation.py-> symbology value rules, check digits|  |
 |  |     gs1.py       -> GS1 AI parsing / FNC1 payload      |  |
@@ -63,12 +67,14 @@ src/barcode_service/
   app.py               create_app(): wiring, lifespan self-test, root descriptor
   config.py            Settings dataclass, BARCODE_* env parsing, validation
   logging_config.py    text/JSON formatters, request-id context variable
-  middleware.py        RequestContextMiddleware (pure ASGI)
+  middleware.py        RequestContextMiddleware (pure ASGI): caller identity,
+                       request id, access log, diagnostics accounting
   errors.py            BarcodeError hierarchy + exception handlers
   healthcheck.py       stdlib-only probe for Docker HEALTHCHECK
   api/
     routes.py          /barcode, /generate, /formats, /types
     health.py          /health, /ready
+    diagnostics.py     /api/diagnostics/*, /diagnostics page, /static assets, access guard
     schemas.py         Pydantic response models (OpenAPI)
   barcodes/
     models.py          RenderOptions, EncodedSymbol, BarcodeImage
@@ -78,22 +84,76 @@ src/barcode_service/
     linear.py          1D encoders + rasteriser
     matrix.py          2D encoders + rasteriser
     service.py         generate_barcode() pipeline and limits
+  diagnostics/
+    collector.py       DiagnosticsCollector: counters, recent deque, load buckets
+  dashboard/
+    index.html, diagnostics.css, diagnostics.js   read-only dashboard (no build step)
 ```
 
 ## Request processing
 
-1. **Middleware** assigns or validates an `X-Request-ID`, stores it in a
-   `ContextVar` (so every log line in the request carries it) and on the ASGI
-   scope (so the outermost error handler can still read it), then emits one
-   access-log line with method, path, status and duration.
+1. **Middleware** resolves the caller (TCP peer, or the right-most untrusted
+   `X-Forwarded-For` address when the peer is a trusted proxy), assigns or
+   validates an `X-Request-ID`, stores both in a `ContextVar`/the ASGI scope
+   state, and - after the response has completed - records the request in
+   the diagnostics collector (workload paths only) and emits one access-log
+   line with method, path, status, duration and client.
 2. **FastAPI** parses and type-checks query parameters. Type failures are
    converted by `errors.py` into the standard JSON error contract with HTTP
    400 (`missing_parameter` / `invalid_parameter`).
 3. **Route handler** calls `generate_barcode()` and wraps the returned bytes in
    a `Response` with `image/png`, cache and dimension headers.
 4. **Exception handlers** map `BarcodeError` subclasses to HTTP 400 with a
-   machine-readable code, `HTTPException` to 404/405, and anything else to a
-   masked HTTP 500 that is logged with a stack trace.
+   machine-readable code, `HTTPException` to 403/404/405, and anything else to
+   a masked HTTP 500 that is logged with a stack trace. The error code is
+   placed on the scope state so the diagnostics record carries it.
+
+## Diagnostics (`diagnostics/collector.py`, `api/diagnostics.py`)
+
+Observability only; no endpoint mutates anything.
+
+- **Instrumentation point**: the `finally` block of `RequestContextMiddleware`,
+  so every request is counted exactly once at completion with its final
+  status, including unhandled exceptions (recorded as 500 with
+  `error=internal_error` before the outer server-error handler runs).
+- **Scope**: `is_workload_path()` excludes `/health`, `/ready`, `/docs*`,
+  `/redoc`, `/openapi.json`, `/diagnostics`, `/static/*` and
+  `/api/diagnostics/*` from counters, transactions and load buckets alike, so
+  the dashboard cannot inflate its own numbers.
+- **Data kept per transaction**: completion timestamp (UTC), method, path
+  (never the query string), status, success flag (`status < 400`), duration,
+  caller (`id` + `source`), request id and a small `detail` dict copied from
+  response headers (format, width, height) or the error code. No payloads,
+  bodies, headers or credentials.
+- **Retention**: a `collections.deque(maxlen=BARCODE_DIAGNOSTICS_HISTORY_LIMIT)`
+  (10-10,000, default 100), newest first. Lifetime counters are plain
+  integers. Load is a dict of 5-minute UTC-aligned buckets pruned to the last
+  24 hours on each record; the recent-rate window is a dict of per-second
+  counts pruned to 60 s. Memory is therefore bounded regardless of traffic.
+- **Concurrency**: a single `threading.Lock` guards all mutations and
+  snapshot reads; the critical sections are O(buckets) at most, so reads do
+  not materially block request handling. Uptime uses `time.monotonic()`.
+- **Process-local**: everything lives in the worker process; restart resets
+  it and multiple Uvicorn workers do not share state (`process_id` and
+  `scope: "process-local"` are reported in the summary).
+- **Access**: `BARCODE_DIAGNOSTICS_ENABLED` registers/unregisters the routes;
+  `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS` is enforced by a FastAPI dependency
+  on every diagnostics route using the resolved caller address.
+- **Dashboard**: three static files served from the package by explicit
+  routes (no `StaticFiles` mount, no build tooling, no chart library). The
+  page polls the three JSON endpoints; the poller runs one request at a time
+  and schedules the next tick only after the previous one completes, so a
+  slow server never causes overlapping polls.
+
+## Client identity and forwarded headers
+
+Uvicorn's own proxy-header handling is disabled (`proxy_headers=False`).
+`RequestContextMiddleware` treats the TCP peer as authoritative and consults
+`X-Forwarded-For`/`X-Forwarded-Proto` only when the peer is inside
+`BARCODE_TRUSTED_PROXIES` (default `127.0.0.1`). The client is the right-most
+forwarded address that is not itself a trusted proxy; malformed chains yield
+`unknown`. `X-Forwarded-Proto` from a trusted proxy updates the request
+scheme so documentation URLs are generated correctly behind TLS termination.
 
 ## Barcode generation flow (`barcodes/service.py`)
 

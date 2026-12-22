@@ -25,7 +25,10 @@ def main() -> int:
         workers=settings.workers,
         log_config=None,
         access_log=False,
-        proxy_headers=True,
+        # Forwarded headers are evaluated by RequestContextMiddleware against
+        # BARCODE_TRUSTED_PROXIES; uvicorn's own handling is disabled so the
+        # original TCP peer stays visible for caller identification.
+        proxy_headers=False,
         timeout_graceful_shutdown=settings.graceful_timeout,
     )
     return 0

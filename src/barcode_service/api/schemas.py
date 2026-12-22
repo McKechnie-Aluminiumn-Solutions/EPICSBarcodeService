@@ -59,3 +59,75 @@ class ServiceInfo(BaseModel):
     version: str
     formats: list[str]
     endpoints: dict[str, str]
+
+
+class DiagnosticsCounters(BaseModel):
+    total: int
+    successful: int
+    failed: int
+
+
+class DiagnosticsRate(BaseModel):
+    window_seconds: int
+    recent_requests: int
+    recent_per_second: float
+    lifetime_per_second: float
+
+
+class DiagnosticsHistory(BaseModel):
+    limit: int
+    stored: int
+
+
+class DiagnosticsSummary(BaseModel):
+    snapshot_at: str
+    started_at: str
+    uptime_seconds: float
+    process_id: int
+    scope: str = Field(examples=["process-local"])
+    requests: DiagnosticsCounters
+    rate: DiagnosticsRate
+    history: DiagnosticsHistory
+    classification: dict[str, str]
+    excluded_paths: list[str]
+    excluded_prefixes: list[str]
+
+
+class DiagnosticsCaller(BaseModel):
+    id: str = Field(examples=["192.168.1.20"])
+    source: str = Field(examples=["direct_ip", "trusted_proxy_ip", "unknown"])
+
+
+class DiagnosticsTransaction(BaseModel):
+    timestamp: str
+    method: str
+    path: str
+    status: int
+    success: bool
+    duration_ms: float
+    caller: DiagnosticsCaller
+    request_id: str
+    detail: dict[str, object]
+
+
+class DiagnosticsTransactions(BaseModel):
+    snapshot_at: str
+    limit: int
+    history_limit: int
+    count: int
+    transactions: list[DiagnosticsTransaction]
+
+
+class DiagnosticsBucket(BaseModel):
+    start: str
+    total: int
+    success: int
+    failed: int
+
+
+class DiagnosticsLoad(BaseModel):
+    snapshot_at: str
+    history_start: str
+    bucket_seconds: int
+    hours: int
+    buckets: list[DiagnosticsBucket]

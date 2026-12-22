@@ -126,6 +126,22 @@ def test_container_rejects_invalid_request(container: str) -> None:
     assert json.loads(body)["error"]["code"] == "invalid_value"
 
 
+def test_container_serves_diagnostics(container: str) -> None:
+    status, headers, body = _get(f"{container}/diagnostics")
+    assert status == 200 and headers["content-type"].startswith("text/html")
+    assert b'id="refresh-interval"' in body
+    status, _, body = _get(f"{container}/api/diagnostics/summary")
+    assert status == 200
+    summary = json.loads(body)
+    # Earlier tests in this module issued barcode requests; probes/diagnostics are excluded.
+    assert summary["requests"]["total"] == summary["requests"]["successful"] + summary["requests"]["failed"]
+    assert summary["requests"]["failed"] >= 1 and summary["requests"]["successful"] >= 2
+    status, _, body = _get(f"{container}/api/diagnostics/transactions?limit=5")
+    tx = json.loads(body)["transactions"]
+    assert tx and all("?" not in t["path"] for t in tx)
+    assert tx[0]["caller"]["source"] in ("direct_ip", "trusted_proxy_ip")
+
+
 def test_container_logs_are_json_lines(container: str) -> None:
     logs = _run("logs", CONTAINER_NAME)
     lines = [line for line in logs.stdout.splitlines() if line.strip()]

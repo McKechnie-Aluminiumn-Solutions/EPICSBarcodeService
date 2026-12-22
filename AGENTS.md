@@ -49,7 +49,9 @@ hypothetical features as existing.
 ## 4. Testing
 
 - Run the relevant tests: `pytest` (unit + API). For Docker changes also run
-  `BARCODE_DOCKER_TESTS=1 pytest -m docker` and `docker compose config`.
+  `BARCODE_DOCKER_TESTS=1 pytest -m docker` and `docker compose config`. For
+  changes under `src/barcode_service/dashboard/` also run
+  `node --test tests/dashboard`.
 - Add or update tests for any behaviour you change. Barcode tests must decode
   the generated image (zxing-cpp via the `decoder` fixture), not only check
   status codes.
@@ -176,10 +178,16 @@ python -m barcode_service
 
 # test
 pytest
+node --test tests/dashboard
 BARCODE_DOCKER_TESTS=1 pytest -m docker
 docker compose config --quiet
 ```
 
 Key modules: `src/barcode_service/barcodes/registry.py` (format table),
 `validation.py`, `gs1.py`, `linear.py`, `matrix.py`, `service.py`
-(pipeline and limits); `api/routes.py`; `errors.py`; `config.py`.
+(pipeline and limits); `api/routes.py`; `api/diagnostics.py` and
+`diagnostics/collector.py` (read-only diagnostics); `middleware.py`
+(caller identity, request accounting); `errors.py`; `config.py`.
+
+Diagnostics are observability only: never add endpoints or dashboard
+controls that modify barcode behaviour, configuration or recorded history.

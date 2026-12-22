@@ -70,6 +70,56 @@ Key metrics available from the access log: request rate, 4xx rate (client
 input quality), 5xx rate (should be zero), `duration_ms` percentiles (normally
 < 20 ms).
 
+## Diagnostics dashboard and metrics
+
+`http://<host>:8099/diagnostics` (Compose) shows live, read-only statistics
+for the running process; the same data is available as JSON from
+`/api/diagnostics/summary`, `/api/diagnostics/transactions` and
+`/api/diagnostics/load` for scripts and monitoring tools.
+
+| Metric | Definition |
+|---|---|
+| Uptime | `time.monotonic()` since process start; `started_at` is the UTC wall-clock start |
+| Total / Successful / Failed | Workload requests completed since start; successful = status < 400, failed = status >= 400 or unhandled exception; `total = successful + failed` |
+| Servicing rate | Workload requests completed in the last 60 s / min(60, uptime) seconds; plus lifetime average = total / uptime |
+| Load graph | Per 5-minute UTC bucket counts for the last 24 h (288 buckets); buckets before process start are empty |
+| Recent transactions | Newest `BARCODE_DIAGNOSTICS_HISTORY_LIMIT` (default 100) workload requests: time, method+path, caller, status, outcome, duration, format/size or error code |
+
+**Workload** = every request except `/health`, `/ready`, `/docs*`, `/redoc`,
+`/openapi.json`, `/diagnostics`, `/static/*`, `/api/diagnostics/*`. Watching
+the dashboard or running health probes does not change the numbers.
+
+**Retention and reset**: all diagnostics data is held in memory by the
+worker process. A restart (or `docker compose up -d` recreate) resets
+everything to zero; there is no persistence and nothing to clean up. With
+`BARCODE_WORKERS>1` each worker keeps separate figures and the dashboard
+shows whichever worker answered the poll (`process_id` in the summary tells
+you which); use a single worker if whole-deployment numbers are required.
+
+**Caller identification**: `direct_ip` is the TCP peer; `trusted_proxy_ip`
+is taken from `X-Forwarded-For` only when the peer is in
+`BARCODE_TRUSTED_PROXIES`; `unknown` means no usable address. Behind NAT,
+load balancers or untrusted proxies one address can represent many users,
+and there is no authentication so no user names are shown.
+
+**Troubleshooting with the dashboard**
+
+| Observation | Meaning / action |
+|---|---|
+| Failed count climbing, details show `invalid_value` / `unsupported_format` | Client input problems - contact the integrating team; not a service fault |
+| Details show `internal_error` | Unhandled exception - find the stack trace in the logs by `request_id` |
+| Rate near zero while clients report failures | Requests are not reaching this process - check network/proxy/port 8099 |
+| Caller column shows one address for everyone | Requests arrive via NAT or an unlisted proxy - set `BARCODE_TRUSTED_PROXIES` if a proxy is in front |
+| Badge shows **Stale** / **Unavailable** | The browser could not reach `/api/diagnostics/*` - the service may be restarting, or the client network is not in `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS` (403) |
+| Counters reset unexpectedly | The process restarted - check `docker compose ps` / logs |
+
+**Privacy and security**: the dashboard reveals caller IP addresses, request
+timing and error codes but never barcode values, query strings, bodies or
+headers. Restrict it with `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS`, an
+authenticating proxy, or disable it with `BARCODE_DIAGNOSTICS_ENABLED=false`
+if the service is reachable from networks that should not see this
+information (see the deployment guide).
+
 ## Configuration management
 
 - All configuration is via `BARCODE_*` environment variables; see the

@@ -181,10 +181,35 @@ New integrations should use `/barcode` with `value`/`format`.
   values.
 - No authentication. Deploy inside the trusted network or behind a reverse
   proxy that adds it. See the deployment guide.
-- Send `X-Request-ID` to correlate your logs with the service logs.
+- Send `X-Request-ID` to correlate your logs with the service logs; the same
+  id appears in the diagnostics transaction list.
 - Exact-size guarantee: any supplied `width` and/or `height` is the exact
   size of the delivered PNG; otherwise the service returns
   `400 dimensions_too_small`. Width was added in BS-003.A (before that it
   was always derived), height in BS-003 (before that `height` was the bar
   height and the image was taller by margins and text). The legacy
   `/generate?width=` is a scale hint, not an exact width.
+
+## Monitoring consumers
+
+Monitoring systems can scrape the read-only diagnostics JSON instead of
+parsing logs:
+
+```bash
+curl -fsS http://barcode.internal:8099/api/diagnostics/summary | jq '.requests, .rate.recent_per_second'
+curl -fsS "http://barcode.internal:8099/api/diagnostics/load?hours=1" | jq '[.buckets[].failed] | add'
+```
+
+- Poll `/api/diagnostics/summary` no more often than every 30 s; the
+  dashboard itself uses 30 s to 10 min.
+- Figures are per process and reset on restart; alert on *rates* (e.g. failed
+  per 5-minute bucket from `/load`) rather than on absolute counters.
+- Diagnostics requests are not counted as workload, so a scraper does not
+  distort the numbers it reads.
+- The endpoints expose caller IP addresses. Give monitoring hosts access
+  through `BARCODE_DIAGNOSTICS_ALLOWED_NETWORKS` rather than opening the
+  dashboard to everyone, and never expose `/api/diagnostics` to the public
+  internet without an authenticating proxy.
+- If you go through a proxy, forward `X-Forwarded-For` and have the operator
+  list the proxy in `BARCODE_TRUSTED_PROXIES`; otherwise every caller shows
+  as the proxy address.

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Diagnostics - EPICS Barcode Service</title>
+  <link rel="stylesheet" href="/static/diagnostics.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">EPICS Barcode Service</div>
+    <nav aria-label="Primary">
+      <a href="/diagnostics" aria-current="page">Diagnostics</a>
+      <a href="/docs">API docs</a>
+      <a href="/">Service info</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="controls" aria-label="Refresh controls">
+      <h1>Diagnostics <span class="muted">(read-only)</span></h1>
+      <div class="control-group">
+        <label for="refresh-interval">Auto-refresh</label>
+        <select id="refresh-interval" aria-describedby="refresh-status">
+          <option value="30000">30 seconds</option>
+          <option value="60000" selected>1 minute</option>
+          <option value="300000">5 minutes</option>
+          <option value="600000">10 minutes</option>
+        </select>
+        <span id="refresh-status" class="status status-idle" role="status" aria-live="polite">Loading…</span>
+        <span id="last-refresh" class="muted">Last successful refresh: never</span>
+      </div>
+    </section>
+
+    <section class="cards" aria-label="Summary">
+      <article class="card"><h2>Uptime</h2><p id="card-uptime" class="value">–</p><p id="card-started" class="muted small">since –</p></article>
+      <article class="card"><h2>Total requests</h2><p id="card-total" class="value">–</p><p class="muted small">barcode workload since start</p></article>
+      <article class="card card-ok"><h2>Successful</h2><p id="card-success" class="value">–</p><p class="muted small">HTTP status &lt; 400</p></article>
+      <article class="card card-fail"><h2>Failed</h2><p id="card-failed" class="value">–</p><p class="muted small">HTTP status ≥ 400 or exception</p></article>
+      <article class="card"><h2>Servicing rate</h2><p id="card-rate" class="value">–</p><p id="card-rate-note" class="muted small">requests/second, last 60 s</p></article>
+    </section>
+
+    <section class="panel" aria-labelledby="load-title">
+      <div class="panel-head">
+        <h2 id="load-title">Request load - rolling 24 hours</h2>
+        <span id="load-note" class="muted small"></span>
+      </div>
+      <div id="load-chart" class="chart" role="img" aria-label="Requests per 5-minute bucket over the last 24 hours">
+        <p class="empty">No data yet.</p>
+      </div>
+      <div class="legend" aria-hidden="true">
+        <span><i class="swatch swatch-ok"></i>successful</span>
+        <span><i class="swatch swatch-fail"></i>failed</span>
+        <span class="muted">Times shown in your local time zone; data is recorded in UTC.</span>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="tx-title">
+      <div class="panel-head">
+        <h2 id="tx-title">Recent transactions</h2>
+        <span id="tx-note" class="muted small"></span>
+      </div>
+      <div class="table-wrap">
+        <table id="tx-table">
+          <thead>
+            <tr>
+              <th scope="col">Time (local)</th>
+              <th scope="col">Call</th>
+              <th scope="col">Caller</th>
+              <th scope="col">Status</th>
+              <th scope="col">Outcome</th>
+              <th scope="col">Duration</th>
+              <th scope="col">Details</th>
+            </tr>
+          </thead>
+          <tbody id="tx-body">
+            <tr><td colspan="7" class="empty">No transactions recorded yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="muted small">
+      Counters are process-local, held in memory and reset when the service restarts.
+      Health probes, documentation and this dashboard are excluded from workload statistics.
+    </footer>
+  </main>
+
+  <script src="/static/diagnostics.js"></script>
+  <script>window.EpicsDiagnostics && window.EpicsDiagnostics.mount(document);</script>
+</body>
+</html>

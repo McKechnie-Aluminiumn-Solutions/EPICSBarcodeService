@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
-from .api import health, routes
+from .api import diagnostics, health, routes
 from .api.schemas import ServiceInfo
 from .barcodes import format_names, generate_barcode
 from .config import Settings, load_settings
@@ -70,9 +70,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.readiness_checks = {}
+    diagnostics.configure_diagnostics(app, settings)
 
     register_exception_handlers(app)
-    app.add_middleware(RequestContextMiddleware, access_log=settings.access_log)
+    app.add_middleware(
+        RequestContextMiddleware,
+        access_log=settings.access_log,
+        collector=app.state.diagnostics,
+        trusted_proxies=settings.trusted_proxies,
+    )
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -83,6 +89,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(routes.router)
+    if settings.diagnostics_enabled:
+        app.include_router(diagnostics.router)
 
     @app.get("/", response_model=ServiceInfo, summary="Service descriptor", tags=["metadata"])
     def root() -> ServiceInfo:
@@ -93,6 +101,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "health": "/health",
             "ready": "/ready",
         }
+        if settings.diagnostics_enabled:
+            endpoints["diagnostics"] = "/diagnostics"
+            endpoints["diagnostics_api"] = "/api/diagnostics/summary"
         if settings.docs_enabled:
             endpoints["docs"] = "/docs"
             endpoints["openapi"] = "/openapi.json"
